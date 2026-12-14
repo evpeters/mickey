@@ -31,25 +31,24 @@ html, body {
   margin: 0;
 }
 
-body {
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--sans);
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-  overflow: hidden;
-}
-
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
+/* The gradient lives on the page itself, not on a fixed layer behind it.
+   iOS sometimes draws fixed layers soft; this keeps the top edge crisp. */
+html {
   background:
     radial-gradient(820px 480px at 8% -12%, rgba(230, 34, 42, 0.22), transparent 62%),
     radial-gradient(760px 520px at 96% 4%, rgba(255, 199, 44, 0.1), transparent 60%),
     radial-gradient(900px 640px at 50% 118%, rgba(230, 34, 42, 0.12), transparent 64%),
     linear-gradient(180deg, #0c0c0f 0%, #08080a 100%);
+  background-color: #08080a;
+}
+
+body {
+  background: transparent;
+  color: var(--text);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
 }
 
 .app {
@@ -1456,12 +1455,13 @@ button:focus-visible, textarea:focus-visible, a:focus-visible {
   --yellow-soft: #8a5f00;
 }
 
-:root[data-theme="light"] body::before {
+:root[data-theme="light"] {
   background:
     radial-gradient(820px 480px at 8% -12%, rgba(230, 34, 42, 0.12), transparent 62%),
     radial-gradient(760px 520px at 96% 4%, rgba(255, 199, 44, 0.22), transparent 60%),
     radial-gradient(900px 640px at 50% 118%, rgba(230, 34, 42, 0.08), transparent 64%),
     linear-gradient(180deg, #fffdfb 0%, #fff3ec 100%);
+  background-color: #fff3ec;
 }
 
 :root[data-theme="light"] .wordmark { color: var(--red); }
