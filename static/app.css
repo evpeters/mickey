@@ -1625,3 +1625,98 @@ button:focus-visible, textarea:focus-visible, a:focus-visible {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------------------------------------------------------------- lock */
+
+.lock {
+  min-height: 100dvh;
+  max-width: 360px;
+  margin: 0 auto;
+  padding: calc(48px + env(safe-area-inset-top)) 24px calc(32px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.lock-mark {
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--yellow);
+  background: radial-gradient(circle at 32% 24%, #ff4750, #e6222a 48%, #9d0f16);
+  box-shadow: 0 16px 36px -14px rgba(230, 34, 42, 0.75), inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+.lock-mark svg { width: 46px; height: 46px; }
+
+.lock-title {
+  margin: 10px 0 0;
+  /* The script font drops below its line box, so this keeps it off the copy. */
+  padding: 0 0 30px;
+  font-family: "Waltograph", var(--display);
+  font-weight: 400;
+  font-size: 42px;
+  line-height: 1;
+  color: var(--yellow);
+}
+
+:root[data-theme="light"] .lock-title { color: var(--red); }
+
+.lock form {
+  width: 100%;
+  margin-top: 2px;
+  display: grid;
+  gap: 10px;
+}
+
+.lock input {
+  width: 100%;
+  padding: 15px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  text-align: center;
+}
+
+.lock input:focus {
+  outline: none;
+  border-color: rgba(230, 34, 42, 0.55);
+  box-shadow: 0 0 0 3px rgba(230, 34, 42, 0.18);
+}
+
+.lock button {
+  width: 100%;
+  padding: 15px 16px;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #e6222a, #b3131b);
+  color: #fff8f3;
+  font: inherit;
+  font-weight: 600;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.lock button:disabled { opacity: 0.6; cursor: default; }
+
+.lock-error {
+  margin: 12px 0 0;
+  min-height: 18px;
+  font-size: 13px;
+  color: #ff6b73;
+}
+
+:root[data-theme="light"] .lock-error { color: #b3131b; }
+
+.lock-fine {
+  margin: 26px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}

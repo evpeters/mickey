@@ -1,6 +1,15 @@
 (function () {
   "use strict";
 
+  // The pass can run out: a 401 from any call sends this page back to the lock.
+  const realFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    return realFetch(input, init).then(function (res) {
+      if (res.status === 401 && location.pathname !== "/lock") location.replace("/lock");
+      return res;
+    });
+  };
+
   const chat = document.getElementById("chat");
   const intro = document.getElementById("intro");
   const form = document.getElementById("composer");

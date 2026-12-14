@@ -10,16 +10,19 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import answers
+import auth
 import data as parkdata
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
+
+auth.load_env(BASE_DIR / ".env")
 
 
 async def warm_cache() -> None:
@@ -45,15 +48,65 @@ app = FastAPI(title="Mickey", version="1.0.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
+@app.middleware("http")
+async def passcode_gate(request: Request, call_next):
+    """Every page and every data call needs the pass cookie."""
+    path = request.url.path
+    if auth.needs_gate(path) and not auth.token_ok(request.cookies.get(auth.COOKIE)):
+        if path.startswith("/api/"):
+            return JSONResponse({"error": "locked"}, status_code=401)
+        return RedirectResponse("/lock", status_code=303)
+    return await call_next(request)
+
+
 class ChatIn(BaseModel):
     message: str = Field(default="", max_length=1000)
     context: dict = Field(default_factory=dict)
     refresh: bool = False
 
 
+class UnlockIn(BaseModel):
+    code: str = Field(default="", max_length=200)
+
+
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/lock")
+async def lock_page(request: Request):
+    if not auth.enabled() or auth.token_ok(request.cookies.get(auth.COOKIE)):
+        return RedirectResponse("/", status_code=303)
+    return FileResponse(
+        STATIC_DIR / "lock.html",
+        media_type="text/html",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/unlock")
+async def unlock(body: UnlockIn, request: Request):
+    if not auth.enabled():
+        return {"ok": True, "locked": False}
+    if not auth.code_ok(body.code):
+        return JSONResponse({"ok": False, "error": "wrong code"}, status_code=401)
+
+    secure = (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").split(",")[0].strip() == "https"
+    )
+    response = JSONResponse({"ok": True})
+    response.set_cookie(
+        auth.COOKIE,
+        auth.make_token(),
+        max_age=auth.days() * 86400,
+        path="/",
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+    )
+    return response
 
 
 @app.get("/manifest.webmanifest")

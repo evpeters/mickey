@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fffaf6">
+<meta name="robots" content="noindex">
+<script src="/static/theme.js"></script>
+<title>Mickey — locked</title>
+<link rel="preload" href="/static/fonts/waltograph.ttf" as="font" type="font/ttf" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Grandstander:wght@600;700;800&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/app.css">
+<style>
+  body { overflow: auto; }
+</style>
+</head>
+<body>
+<main class="lock">
+  <div class="lock-mark" aria-hidden="true">
+    <svg viewBox="0 0 64 64">
+      <circle cx="32" cy="39" r="14" fill="currentColor"/>
+      <circle cx="14" cy="21" r="8.5" fill="currentColor"/>
+      <circle cx="50" cy="21" r="8.5" fill="currentColor"/>
+    </svg>
+  </div>
+  <h1 class="lock-title">Mickey</h1>
+  <form id="unlockForm" novalidate>
+    <input id="code" name="code" type="password" placeholder="Password"
+           aria-label="Password" autocomplete="current-password"
+           autocapitalize="none" autocorrect="off" spellcheck="false"
+           enterkeyhint="go" autofocus>
+    <button id="go" type="submit">Unlock</button>
+  </form>
+  <p class="lock-error" id="err" role="alert" hidden></p>
+  <p class="lock-fine">Live data from ThemeParks.wiki. Unofficial helper.</p>
+</main>
+<script>
+  (function () {
+    "use strict";
+    var form = document.getElementById("unlockForm");
+    var field = document.getElementById("code");
+    var go = document.getElementById("go");
+    var err = document.getElementById("err");
+
+    function fail(text) {
+      err.textContent = text;
+      err.hidden = false;
+      go.disabled = false;
+      field.select();
+    }
+
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (go.disabled) return;
+      go.disabled = true;
+      err.hidden = true;
+      fetch("/api/unlock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: field.value })
+      })
+        .then(function (res) {
+          if (res.ok) {
+            location.replace("/");
+            return;
+          }
+          fail(res.status === 401 ? "That password is not right. Try again." : "The app did not answer. Try again.");
+        })
+        .catch(function () {
+          fail("No connection. Try again.");
+        });
+    });
+  })();
+</script>
+</body>
+</html>

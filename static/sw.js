@@ -1,7 +1,7 @@
 /* Mickey service worker: keeps the page shell for offline use.
    Park data (/api/...) is never cached here, so waits never look live when old. */
 
-const VERSION = "mickey-v2";
+const VERSION = "mickey-v3";
 const SHELL = [
   "/",
   "/static/app.css",
@@ -52,8 +52,12 @@ self.addEventListener("fetch", (event) => {
       (async () => {
         try {
           const fresh = await fetch(request);
-          const cache = await caches.open(VERSION);
-          cache.put("/", fresh.clone());
+          // Only a real app page replaces the shell. A lock page must never be
+          // saved as the app, or it would open offline without the pass.
+          if (fresh && fresh.ok && new URL(fresh.url).pathname === "/") {
+            const cache = await caches.open(VERSION);
+            cache.put("/", fresh.clone());
+          }
           return fresh;
         } catch {
           const cached = await caches.match("/");
