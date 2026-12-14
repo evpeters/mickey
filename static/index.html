@@ -25,13 +25,13 @@
 <div class="app">
   <header class="top">
     <div class="brand">
-      <div class="mark" aria-hidden="true">
-        <svg viewBox="0 0 64 64">
+      <button class="mark" id="markClear" type="button" aria-label="Clear the chat" title="Clear the chat">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
           <circle cx="32" cy="39" r="14" fill="currentColor"/>
           <circle cx="14" cy="21" r="8.5" fill="currentColor"/>
           <circle cx="50" cy="21" r="8.5" fill="currentColor"/>
         </svg>
-      </div>
+      </button>
       <div class="brand-text">
         <div class="wordmark">Mickey</div>
         <div class="tagline">Walt Disney World</div>
@@ -62,6 +62,7 @@
       <p class="data-status" id="dataStatus" role="status" hidden>
         <span class="ds-dot" aria-hidden="true"></span><span class="ds-text"></span>
       </p>
+      <div class="ticker" id="ticker" aria-hidden="true" hidden></div>
       <div class="parks" id="parkCards" aria-label="How busy each park is right now">
         <p class="parks-loading">Reading live waits…</p>
       </div>

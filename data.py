@@ -238,6 +238,31 @@ def world_status(world: dict[str, dict]) -> dict:
     return status_payload(min(ats) if ats else None, stale)
 
 
+def ticker_rows(world: dict[str, dict], parks: list[str] | None = None) -> list[dict]:
+    """Every ride with a posted wait, park by park, longest wait first.
+
+    Rides only: character meets and shows are typed SHOW by the park feed, so
+    they stay out even when they post a wait.
+    """
+    rows: list[dict] = []
+    for key in (parks or MAIN_PARKS):
+        park = (world or {}).get(key)
+        if not park:
+            continue
+        rides = [
+            ride for ride in park.get("rides", [])
+            if ride.get("wait") is not None
+            and (ride.get("status") or "").upper() == "OPERATING"
+            and (ride.get("type") or "").upper() == "ATTRACTION"
+        ]
+        rides.sort(key=lambda ride: (-int(ride["wait"]), ride.get("name") or ""))
+        rows.extend(
+            {"id": ride["id"], "name": ride["name"], "wait": int(ride["wait"]), "park": key}
+            for ride in rides
+        )
+    return rows
+
+
 def request_status() -> dict | None:
     """The status for the data read during this request, if any."""
     status = _status.get()

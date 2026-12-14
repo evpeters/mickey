@@ -19,6 +19,7 @@
   const typingTpl = document.getElementById("typingTpl");
   const wrap = document.querySelector(".composer-wrap");
   const themeSwitch = document.getElementById("themeSwitch");
+  const markClear = document.getElementById("markClear");
   const undoBar = document.getElementById("undoBar");
   const undoBtn = document.getElementById("undoClear");
   const offlineBanner = document.getElementById("offlineBanner");
@@ -215,6 +216,199 @@
     }).join("");
   }
 
+  /* ------------------------------------------------------------ wait ticker */
+
+  const ticker = document.getElementById("ticker");
+
+  function tickTone(wait) {
+    if (wait >= 60) return "hot";
+    if (wait >= 35) return "high";
+    if (wait >= 20) return "mid";
+    return "low";
+  }
+
+  // Long names make one chip fill the whole strip, so the ticker shows a short form.
+  // The tap still asks about the full name.
+  function tickName(name) {
+    const clean = String(name || "").trim();
+    return clean.length > 24 ? clean.slice(0, 23).trim() + "\u2026" : clean;
+  }
+
+  function tickChip(ride) {
+    const wait = Number(ride.wait) || 0;
+    const name = String(ride.name || "");
+    return (
+      '<button class="tick ' + tickTone(wait) + '" type="button" tabindex="-1" data-ride="' +
+        esc(ride.id) + '" data-ask="' +
+        esc("How long is the wait for " + name + "?") + '">' +
+        '<span class="tick-name">' + esc(tickName(name)) + "</span>" +
+        '<b class="tick-wait">' + esc(wait) + "<i>min</i></b>" +
+      "</button>"
+    );
+  }
+
+  let tickerIds = "";
+  let tickTrack = null;
+  let tickHalf = 0;
+  let tickOffset = 0;
+
+  // A refresh on the same rides only rewrites the numbers, so the strip keeps
+  // the place it had reached and the far parks still scroll past.
+  function updateTicker(rows) {
+    const byId = {};
+    rows.forEach(function (ride) { byId[ride.id] = ride; });
+    ticker.querySelectorAll(".tick").forEach(function (chip) {
+      const ride = byId[chip.getAttribute("data-ride")];
+      const value = chip.querySelector(".tick-wait");
+      if (!ride || !value) return;
+      const wait = Number(ride.wait) || 0;
+      if (value.firstChild) value.firstChild.nodeValue = String(wait);
+      chip.className = "tick " + tickTone(wait);
+    });
+  }
+
+  function renderTicker(rows) {
+    if (!ticker) return;
+    if (!rows || !rows.length) {
+      ticker.hidden = true;
+      ticker.innerHTML = "";
+      tickerIds = "";
+      return;
+    }
+
+    // Compare the set, not the order: the waits change the order on every
+    // refresh, and a new order must not send the strip back to the start.
+    const ids = rows.map(function (ride) { return ride.id; }).sort().join(",");
+    if (ticker.querySelector(".ticker-track") && ids === tickerIds) {
+      updateTicker(rows);
+      return;
+    }
+
+    // The rides themselves changed: rebuild, and keep the place we had reached.
+    const one = rows.map(tickChip).join("");
+    // The row is drawn twice, so the loop has no gap when it wraps.
+    ticker.innerHTML =
+      '<div class="ticker-track">' +
+        '<span class="ticker-row">' + one + "</span>" +
+        '<span class="ticker-row" aria-hidden="true">' + one + "</span>" +
+      "</div>";
+    ticker.hidden = false;
+    tickerIds = ids;
+
+    tickTrack = ticker.firstElementChild;
+    if (!tickTrack) return;
+    tickHalf = Math.round(tickTrack.scrollWidth / 2) || 0;
+    tickOffset = wrapTicker(tickOffset);
+    paintTicker();
+    startTicker();
+  }
+
+  /* ------------------------------------------------------------ ticker motion */
+
+  // The strip moves itself and can also be pulled either way with a finger.
+  const TICK_SPEED = 35; // pixels a second
+  const calm = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  let tickLast = 0;
+  let tickFrame = null;
+  let tickDragging = false;
+  let tickDragged = false;
+  let tickDraggedUntil = 0;
+  let tickDragX = 0;
+  let tickDragFrom = 0;
+
+  function paintTicker() {
+    if (tickTrack) tickTrack.style.transform = "translateX(" + (-tickOffset).toFixed(2) + "px)";
+  }
+
+  function wrapTicker(value) {
+    if (!tickHalf) return 0;
+    return ((value % tickHalf) + tickHalf) % tickHalf;
+  }
+
+  function tickStep(now) {
+    tickFrame = null;
+    // No start screen means no work: the loop stops until it comes back.
+    if (intro.hidden) return;
+    tickFrame = requestAnimationFrame(tickStep);
+    if (!tickTrack || !tickHalf) return;
+    if (!tickLast) tickLast = now;
+    const elapsed = Math.min(80, now - tickLast) / 1000;
+    tickLast = now;
+    // A drag or a calm-motion setting stops the crawl, not the strip.
+    if (tickDragging || (calm && calm.matches)) return;
+    tickOffset = wrapTicker(tickOffset + TICK_SPEED * elapsed);
+    paintTicker();
+  }
+
+  function startTicker() {
+    if (intro.hidden) return;
+    // The strip may have been built while the start screen was hidden, when it
+    // had no width to measure. Measure again now that it is on screen.
+    if (tickTrack && !tickHalf) {
+      tickHalf = Math.round(tickTrack.scrollWidth / 2) || 0;
+      tickOffset = wrapTicker(tickOffset);
+    }
+    if (tickFrame) return;
+    tickLast = 0;
+    tickFrame = requestAnimationFrame(tickStep);
+  }
+
+  function stopTicker() {
+    if (tickFrame) cancelAnimationFrame(tickFrame);
+    tickFrame = null;
+    tickLast = 0;
+  }
+
+  // The chat hides the start screen. Follow that, so the strip never runs unseen.
+  if (window.MutationObserver) {
+    new MutationObserver(function () {
+      if (intro.hidden) stopTicker();
+      else startTicker();
+    }).observe(intro, { attributes: true, attributeFilter: ["hidden"] });
+  }
+
+  ticker.addEventListener("pointerdown", function (event) {
+    if (!tickTrack || (event.pointerType === "mouse" && event.button !== 0)) return;
+    tickDragging = true;
+    tickDragged = false;
+    tickDragX = event.clientX;
+    tickDragFrom = tickOffset;
+    // Capture starts only once a pull is real, so a plain tap still reaches the chip.
+  });
+
+  ticker.addEventListener("pointermove", function (event) {
+    if (!tickDragging) return;
+    const dx = event.clientX - tickDragX;
+    if (!tickDragged) {
+      if (Math.abs(dx) <= 6) return;
+      tickDragged = true;
+      if (ticker.setPointerCapture) {
+        try { ticker.setPointerCapture(event.pointerId); } catch (err) {}
+      }
+    }
+    tickOffset = wrapTicker(tickDragFrom - dx);
+    paintTicker();
+  });
+
+  function endTickerDrag() {
+    if (!tickDragging) return;
+    tickDragging = false;
+    tickLast = 0;
+    // A pull just ended: a click in the next moment is not a tap on a ride.
+    if (tickDragged) tickDraggedUntil = Date.now() + 400;
+  }
+
+  ticker.addEventListener("pointerup", endTickerDrag);
+  ticker.addEventListener("pointercancel", endTickerDrag);
+
+  // A pull across the strip must not open the ride under the finger.
+  ticker.addEventListener("click", function (event) {
+    if (Date.now() > tickDraggedUntil) return;
+    event.preventDefault();
+    event.stopPropagation();
+    tickDraggedUntil = 0;
+  }, true);
+
   async function loadParks(force) {
     if (!parkCards || (intro.hidden && !force)) return;
     try {
@@ -225,6 +419,7 @@
       if (!list.length) throw new Error("no parks");
       parkCards.innerHTML = list.map(parkCard).join("");
       renderStatus(data.data);
+      renderTicker(data.ticker || []);
     } catch (err) {
       if (!parkCards.querySelector(".park-card, .prompt")) fallbackAsks();
       renderStatus({ state: "unknown", at: null, label: "No signal. These waits may be old." });
@@ -760,23 +955,30 @@
     chat.style.opacity = String(Math.max(0.3, 1 - drag.dx / 360));
   });
 
+  // The same slide and clear, used by the swipe and by the mark in the corner.
+  function clearChatWithMotion() {
+    if (!history.length || state.busy) return;
+    chat.style.transition = "transform 0.2s ease, opacity 0.2s ease";
+    chat.style.transform = "translateX(105%)";
+    chat.style.opacity = "0";
+    setTimeout(function () {
+      chat.style.transition = "none";
+      chat.style.transform = "";
+      chat.style.opacity = "";
+      clearChat();
+      requestAnimationFrame(function () {
+        chat.style.transition = "transform 0.2s ease, opacity 0.2s ease";
+      });
+    }, 190);
+  }
+
   function endDrag(event) {
     if (!drag || (event && event.pointerId !== drag.id)) return;
     const passed = drag.dx >= SWIPE_PX;
     drag = null;
     chat.style.transition = "transform 0.2s ease, opacity 0.2s ease";
     if (passed) {
-      chat.style.transform = "translateX(105%)";
-      chat.style.opacity = "0";
-      setTimeout(function () {
-        chat.style.transition = "none";
-        chat.style.transform = "";
-        chat.style.opacity = "";
-        clearChat();
-        requestAnimationFrame(function () {
-          chat.style.transition = "transform 0.2s ease, opacity 0.2s ease";
-        });
-      }, 190);
+      clearChatWithMotion();
     } else {
       chat.style.transform = "";
       chat.style.opacity = "";
@@ -1152,6 +1354,7 @@
   });
 
   undoBtn.addEventListener("click", undoClear);
+  markClear.addEventListener("click", clearChatWithMotion);
 
   restoreHistory();
   resize();

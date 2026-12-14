@@ -170,6 +170,7 @@ async def bootstrap(refresh: bool = False) -> dict:
 
     return {
         "parks": parks,
+        "ticker": parkdata.ticker_rows(world),
         "data": parkdata.world_status(world),
         "attribution": "Live data from ThemeParks.wiki",
         "note": "Mickey is an independent helper. Not affiliated with Disney.",
