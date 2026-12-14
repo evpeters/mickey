@@ -1,0 +1,24 @@
+{
+  "id": "/",
+  "name": "Mickey — Walt Disney World, live",
+  "short_name": "Mickey",
+  "description": "Live wait times, park hours and the best time to ride at Walt Disney World.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fffaf6",
+  "theme_color": "#fffaf6",
+  "categories": ["travel", "entertainment"],
+  "icons": [
+    { "src": "/static/icons/icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    {
+      "src": "/static/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

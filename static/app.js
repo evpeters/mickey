@@ -1,0 +1,1091 @@
+(function () {
+  "use strict";
+
+  const chat = document.getElementById("chat");
+  const intro = document.getElementById("intro");
+  const form = document.getElementById("composer");
+  const input = document.getElementById("input");
+  const sendBtn = document.getElementById("send");
+  const micBtn = document.getElementById("mic");
+  const typingTpl = document.getElementById("typingTpl");
+  const wrap = document.querySelector(".composer-wrap");
+  const themeSwitch = document.getElementById("themeSwitch");
+  const clearBtn = document.getElementById("clearChat");
+  const clearConfirm = document.getElementById("clearConfirm");
+  const clearOk = document.getElementById("clearOk");
+  const clearCancel = document.getElementById("clearCancel");
+  const offlineBanner = document.getElementById("offlineBanner");
+  const rideSuggest = document.getElementById("rideSuggest");
+
+  const state = { context: {}, busy: false };
+  let failed = null; // { text, turn }: a question that did not reach the server
+  let networkDown = false;
+  const STORE_KEY = "mickey.chat.v1";
+  const MAX_TURNS = 60;
+  let history = [];
+
+  function applyTheme(theme) {
+    const light = theme === "light";
+    if (window.MickeyTheme) {
+      window.MickeyTheme.apply(light ? "light" : "dark");
+    } else {
+      document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+    }
+    themeSwitch.setAttribute("aria-checked", String(light));
+    themeSwitch.setAttribute("aria-label", light ? "Light theme. Switch to dark." : "Dark theme. Switch to light.");
+  }
+
+  themeSwitch.setAttribute("title", "Light while the sun is up, dark after sunset");
+
+  applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light");
+
+  themeSwitch.addEventListener("click", function () {
+    const next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+    applyTheme(next);
+    // A tap lasts until the next sunrise or sunset. The sun always wins then.
+    if (window.MickeyTheme) window.MickeyTheme.savePick(next);
+  });
+
+  document.addEventListener("mickeytheme", function (event) {
+    const light = event.detail === "light";
+    themeSwitch.setAttribute("aria-checked", String(light));
+    themeSwitch.setAttribute("aria-label", light ? "Light theme. Switch to dark." : "Dark theme. Switch to light.");
+  });
+
+  setInterval(function () {
+    const theme = window.MickeyTheme ? window.MickeyTheme.current() : null;
+    if (theme && theme !== document.documentElement.getAttribute("data-theme")) applyTheme(theme);
+  }, 60000);
+
+  const PHRASES = [
+    "Oh, boy!",
+    "Hot dog!",
+    "Aw, gee!",
+    "Meeska, Mooska…",
+    "We’ve got ears!",
+    "Say cheers!",
+    "You’re the best, pal!",
+  ];
+  const introTitle = document.getElementById("introTitle");
+  let phraseIndex = Math.floor(Math.random() * PHRASES.length);
+
+  function setPhrase(animate) {
+    const span = introTitle.querySelector("span");
+    if (!span) return;
+    if (!animate) {
+      span.textContent = PHRASES[phraseIndex];
+      return;
+    }
+    span.classList.add("swap");
+    setTimeout(function () {
+      span.textContent = PHRASES[phraseIndex];
+      span.classList.remove("swap");
+    }, 180);
+  }
+
+  setPhrase(false);
+
+  setInterval(function () {
+    if (intro.hidden || document.hidden) return;
+    let next = phraseIndex;
+    while (next === phraseIndex) next = Math.floor(Math.random() * PHRASES.length);
+    phraseIndex = next;
+    setPhrase(true);
+  }, 6000);
+
+  /* ------------------------------------------------------------ park cards */
+
+  const parkCards = document.getElementById("parkCards");
+  const dataStatus = document.getElementById("dataStatus");
+  const refreshBtn = document.getElementById("refresh");
+  let lastStatus = null;
+  let refreshing = false;
+
+  const ASK_FALLBACKS = [
+    "How long is the wait for Dumbo?",
+    "Best time to go on Peter Pan",
+    "Which park has the longest waits?",
+  ];
+
+  function parkState(p) {
+    // Party nights post waits after the day schedule closes, so trust the rides.
+    if (p.median != null && p.open_count > 0) {
+      if (p.state === "open") return p.hours ? "Open " + p.hours : "Open now";
+      return "Rides are running";
+    }
+    if (p.state === "closed") return "Closed for today";
+    if (p.state === "before") return p.state_label || "Opens later";
+    return p.state_label || "Hours not posted";
+  }
+
+  // "Live · updated just now" or "Cached · updated 42 min ago".
+  // The server sends the time a wait last changed, so a reply saved yesterday
+  // says cached when the guest reads it again.
+  // Same window as LIVE_WINDOW in data.py: the parks post new waits about
+  // every five minutes, so a check a few minutes old is still current.
+  const LIVE_WINDOW = 360;
+
+  function isCached(d) {
+    return !!d && (d.state === "cached" || (d.at != null && Date.now() / 1000 - Number(d.at) > LIVE_WINDOW));
+  }
+
+  function ageText(d) {
+    if (!d) return "";
+    if (d.at == null) return d.label || "Update time unknown";
+    const age = Math.max(0, Math.floor(Date.now() / 1000 - Number(d.at)));
+    const cached = isCached(d);
+    let when;
+    if (age < 60) {
+      when = "just now";
+    } else if (age < 3600) {
+      when = Math.floor(age / 60) + " min ago";
+    } else if (age < 21600) {
+      const hours = Math.floor(age / 3600);
+      const mins = Math.floor((age % 3600) / 60);
+      when = hours + " h" + (mins ? " " + mins + " min" : "") + " ago";
+    } else {
+      when = Math.floor(age / 3600) + " h ago";
+    }
+    return (cached ? "Cached · " : "Live · ") + "updated " + when;
+  }
+
+  function ageMarkup(data) {
+    if (!data) return "";
+    return (
+      '<span class="data-age' + (isCached(data) ? " is-cached" : "") + '" data-at="' +
+        esc(data.at == null ? "" : String(data.at)) +
+        '" data-state="' + esc(data.state || "") + '" data-label="' + esc(data.label || "") + '">' +
+        '<span class="ds-dot" aria-hidden="true"></span>' +
+        '<span class="da-text">' + esc(ageText(data)) + "</span>" +
+      "</span>"
+    );
+  }
+
+  function renderStatus(data) {
+    lastStatus = data || null;
+    if (!dataStatus) return;
+    if (!data) {
+      dataStatus.hidden = true;
+      return;
+    }
+    const cached = isCached(data);
+    dataStatus.hidden = false;
+    dataStatus.classList.toggle("is-cached", !!cached);
+    dataStatus.classList.toggle("is-unknown", data.state === "unknown");
+    dataStatus.querySelector(".ds-text").textContent = ageText(data);
+  }
+
+  function parkCard(p) {
+    const median = p.median == null ? "—" : String(p.median);
+    const meta = [];
+    if (p.median != null) meta.push(p.open_count + " riding");
+    else meta.push("No waits posted");
+    if (p.down) meta.push(p.down + " down");
+    return (
+      '<button class="park-card' + (p.state === "closed" ? " is-closed" : "") + '" type="button" data-ask="' +
+        esc("How busy is " + p.name + "?") + '">' +
+        '<span class="pc-head">' +
+          '<span class="pc-dot" style="background:' + esc(p.tone || "#ffc72c") + '"></span>' +
+          '<span class="pc-titles">' +
+            '<span class="pc-name">' + esc(p.short || p.name) + "</span>" +
+            '<span class="pc-state">' + esc(parkState(p)) + "</span>" +
+          "</span>" +
+        "</span>" +
+        '<span class="pc-line">' +
+          '<b class="pc-wait">' + esc(median) + "</b>" +
+          (p.median != null ? '<span class="pc-unit">min median</span>' : "") +
+          (meta.length
+            ? '<span class="pc-meta' + (p.down ? " is-down" : "") + '">' + esc(meta.join(" · ")) + "</span>"
+            : "") +
+        "</span>" +
+      "</button>"
+    );
+  }
+
+  function fallbackAsks() {
+    parkCards.innerHTML = ASK_FALLBACKS.map(function (q) {
+      return '<button class="prompt" type="button" data-ask="' + esc(q) + '">' + esc(q) + "</button>";
+    }).join("");
+  }
+
+  async function loadParks(force) {
+    if (!parkCards || (intro.hidden && !force)) return;
+    try {
+      const res = await fetch("/api/bootstrap" + (force ? "?refresh=1" : ""));
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      const list = data.parks || [];
+      if (!list.length) throw new Error("no parks");
+      parkCards.innerHTML = list.map(parkCard).join("");
+      renderStatus(data.data);
+    } catch (err) {
+      if (!parkCards.querySelector(".park-card, .prompt")) fallbackAsks();
+      renderStatus({ state: "unknown", at: null, label: "No signal. These waits may be old." });
+    }
+  }
+
+  loadParks();
+
+  setInterval(function () {
+    if (document.hidden) return;
+    if (!intro.hidden) loadParks();
+    loadFavStrip();
+  }, 60000);
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) return;
+    if (!intro.hidden) loadParks();
+    loadFavStrip();
+  });
+
+  /* ------------------------------------------------------------ favourite rides */
+
+  const favRides = document.getElementById("favRides");
+  const FAV_KEY = "mickey.favs.v1";
+  let favs = [];
+  let editingFavs = false;
+
+  function loadFavs() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(FAV_KEY) || "[]");
+      favs = Array.isArray(parsed)
+        ? parsed.filter(function (f) { return f && f.id && f.name; }).slice(0, 5)
+        : [];
+    } catch (err) {
+      favs = [];
+    }
+  }
+
+  function saveFavs() {
+    try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); } catch (err) {}
+  }
+
+  function isFav(id) {
+    return favs.some(function (f) { return f.id === id; });
+  }
+
+  function shortRide(name) {
+    const clean = String(name || "")
+      .replace(/\s*[–-]\s.*$/, "")
+      .replace(/\s+at .*$/i, "")
+      .trim();
+    return clean.length > 26 ? clean.slice(0, 25).trim() + "…" : clean;
+  }
+
+  function favChip(r) {
+    const noWait = r.wait == null;
+    return (
+      '<span class="fav-chip' + (noWait ? " is-down" : "") + '">' +
+        '<button class="fav-open" type="button" data-ask="' + esc("How long is the wait for " + r.name + "?") + '">' +
+          '<span class="fav-name">' + esc(shortRide(r.name)) + "</span>" +
+          '<b class="fav-wait">' + (noWait ? "—" : esc(r.wait)) + "</b>" +
+          (noWait ? "" : "<i>min</i>") +
+        "</button>" +
+        '<button class="fav-x" type="button" data-unfav="' + esc(r.id) + '" aria-label="Remove ' + esc(r.name) + '">×</button>' +
+      "</span>"
+    );
+  }
+
+  function favHead(count) {
+    return (
+      '<div class="favs-head">' +
+        '<span class="favs-title">Your rides · ' + count + "</span>" +
+        '<button class="favs-edit" type="button" data-fav-edit aria-pressed="' +
+          (editingFavs ? "true" : "false") + '">' + (editingFavs ? "Done" : "Edit") + "</button>" +
+      "</div>"
+    );
+  }
+
+  function favTrack(content) {
+    return '<div class="favs-scroll"><div class="favs-track">' + content + "</div></div>";
+  }
+
+  async function loadFavStrip(force) {
+    if (!favRides) return;
+    if (!favs.length) {
+      editingFavs = false;
+      favRides.hidden = true;
+      favRides.innerHTML = "";
+      return;
+    }
+    const oldScroll = favRides.querySelector(".favs-scroll");
+    const keepLeft = oldScroll ? oldScroll.scrollLeft : 0;
+    favRides.hidden = false;
+    favRides.innerHTML =
+      favHead(favs.length) + favTrack('<span class="favs-loading">Reading waits…</span>');
+    favRides.classList.toggle("is-editing", editingFavs);
+    let list = [];
+    let status = null;
+    try {
+      const ids = favs.map(function (f) { return f.id; }).join(",");
+      const res = await fetch(
+        "/api/rides?ids=" + encodeURIComponent(ids) + (force ? "&refresh=1" : "")
+      );
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      list = data.rides || [];
+      status = data.data || null;
+    } catch (err) {
+      list = favs.map(function (f) { return { id: f.id, name: f.name, wait: null }; });
+      status = { state: "unknown", at: null, label: "No signal. These waits may be old." };
+    }
+    favRides.innerHTML = favHead(list.length) + favTrack(list.map(favChip).join("")) + ageMarkup(status);
+    favRides.classList.toggle("is-editing", editingFavs);
+    const nextScroll = favRides.querySelector(".favs-scroll");
+    if (nextScroll && keepLeft) nextScroll.scrollLeft = keepLeft;
+  }
+
+  function toggleFav(id, name, park, button) {
+    if (!id) return;
+    if (isFav(id)) {
+      favs = favs.filter(function (f) { return f.id !== id; });
+    } else {
+      if (favs.length >= 5) favs = favs.slice(1);
+      favs.push({ id: id, name: name, park: park });
+    }
+    saveFavs();
+    if (button) {
+      const on = isFav(id);
+      button.textContent = on ? "★ Saved" : "☆ Save ride";
+      button.classList.toggle("is-on", on);
+    }
+    loadFavStrip();
+  }
+
+  function removeFav(id) {
+    favs = favs.filter(function (f) { return f.id !== id; });
+    saveFavs();
+    loadFavStrip();
+  }
+
+  function favButton(reply) {
+    const ctx = reply.context || {};
+    if (!ctx.ride_id) return "";
+    const on = isFav(ctx.ride_id);
+    return (
+      '<div class="fav-row">' +
+        '<button class="fav-btn' + (on ? " is-on" : "") + '" type="button" data-fav="' + esc(ctx.ride_id) +
+          '" data-fav-name="' + esc(ctx.ride_name || "Ride") + '" data-fav-park="' + esc(ctx.park || "") + '">' +
+          (on ? "★ Saved" : "☆ Save ride") +
+        "</button>" +
+      "</div>"
+    );
+  }
+
+  loadFavs();
+  loadFavStrip();
+
+  const PLACEHOLDER = "Ask about a ride or a park…";
+
+  function esc(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function paragraphs(text) {
+    return String(text || "")
+      .split(/\n{2,}/)
+      .map(function (part) { return "<p>" + esc(part.trim()) + "</p>"; })
+      .join("");
+  }
+
+  function scrollDown() {
+    function toEnd() { chat.scrollTop = chat.scrollHeight; }
+    requestAnimationFrame(toEnd);
+    setTimeout(toEnd, 180);
+  }
+
+  // A reply taller than the chat window opens at its start, so the first lines show.
+  function scrollToReply(turn) {
+    function place() {
+      chat.scrollTop = chat.scrollHeight;
+      const gap = turn.getBoundingClientRect().top - chat.getBoundingClientRect().top;
+      // The start is above the window: move back so the first line shows.
+      if (gap < 0) chat.scrollTop += gap - 10;
+    }
+    // Once now, then again after the 0.26s rise animation and any font swap.
+    requestAnimationFrame(place);
+    setTimeout(place, 320);
+  }
+
+  /* ------------------------------------------------------------ blocks */
+
+  function hero(b) {
+    const side = (b.side || []).map(function (s) {
+      return '<div class="stat"><span>' + esc(s.label) + "</span><b>" + esc(s.value) + "</b></div>";
+    }).join("");
+    const unit = b.unit ? '<span class="unit">' + esc(b.unit) + "</span>" : "";
+    const badge = b.badge
+      ? '<span class="badge ' + esc(b.badge.tone || "muted") + '">' + esc(b.badge.text) + "</span>"
+      : "";
+    const label = esc(b.label || "") + (b.park ? ' · <b>' + esc(b.park) + "</b>" : "");
+    return (
+      '<section class="card hero">' +
+        '<div class="hero-top"><div class="eyebrow">' + esc(b.eyebrow || "") + "</div>" + badge + "</div>" +
+        '<div class="hero-value">' + esc(b.value) + unit + "</div>" +
+        '<div class="hero-label">' + label + "</div>" +
+        (b.meta ? '<div class="hero-meta">' + esc(b.meta) + "</div>" : "") +
+        (side ? '<div class="hero-side">' + side + "</div>" : "") +
+      "</section>"
+    );
+  }
+
+  function bars(b) {
+    const rows = b.rows || [];
+    const max = Math.max.apply(null, [1].concat(rows.map(function (r) { return Number(r.value) || 0; })));
+    const body = rows.map(function (r) {
+      const numeric = Number(r.value) || 0;
+      const pct = numeric > 0 ? Math.max(3, (numeric / max) * 100) : 0;
+      return (
+        '<div class="bar-row' + (r.highlight ? " is-top" : "") + '">' +
+          '<div class="bar-head"><span class="bar-label">' + esc(r.label) + "</span>" +
+          '<span class="bar-value">' + esc(r.display || (r.value + " min")) + "</span></div>" +
+          '<div class="track"><span class="fill ' + esc(r.tone || "") + '" style="width:' + pct.toFixed(1) + '%"></span></div>' +
+          (r.sub ? '<div class="bar-sub">' + esc(r.sub) + "</div>" : "") +
+        "</div>"
+      );
+    }).join("");
+    return '<section class="card"><h4>' + esc(b.title || "") + '</h4><div class="bars">' + body + "</div></section>";
+  }
+
+  function timeline(b) {
+    const points = b.points || [];
+    if (!points.length) return "";
+    const max = Math.max.apply(null, [1].concat(points.map(function (p) { return Number(p.value) || 0; })));
+    const values = points.map(function (p) { return Number(p.value) || 0; });
+    const min = Math.min.apply(null, values);
+    const bestIdx = values.indexOf(min);
+    const cols = points.map(function (p, i) {
+      const h = Math.max(6, ((Number(p.value) || 0) / max) * 100);
+      const showLabel = i % 2 === 0 || i === points.length - 1;
+      return (
+        '<div class="tl-col' + (i === bestIdx ? " is-best" : "") + '">' +
+          '<div class="tl-bar" style="height:' + h.toFixed(1) + '%" title="' + esc(p.label + " · " + p.value + " min") + '"></div>' +
+          (showLabel ? '<span class="tl-x">' + esc(p.label) + "</span>" : "") +
+        "</div>"
+      );
+    }).join("");
+    const best = b.best
+      ? '<div class="tl-best"><span>Best window' + (b.isNow ? " · now" : "") + "</span><b>" +
+        esc(b.best) + (b.bestValue != null ? " · about " + esc(b.bestValue) + " min" : "") + "</b></div>"
+      : "";
+    return (
+      '<section class="card"><h4>' + esc(b.title || "Typical wait by hour") + "</h4>" +
+        '<div class="timeline">' + cols + "</div>" + best +
+        (b.caption ? '<p class="caption">' + esc(b.caption) + "</p>" : "") +
+      "</section>"
+    );
+  }
+
+  function ranks(b) {
+    const rows = (b.rows || []).map(function (r, i) {
+      return (
+        "<li>" +
+          '<span class="rank-n">' + (i + 1) + "</span>" +
+          "<div><div class=\"rank-label\">" + esc(r.label) + "</div>" +
+          (r.sub ? '<div class="rank-sub">' + esc(r.sub) + "</div>" : "") + "</div>" +
+          '<span class="rank-value">' + esc(r.value) + "</span>" +
+        "</li>"
+      );
+    }).join("");
+    return '<section class="card"><h4>' + esc(b.title || "") + '</h4><ol class="ranks">' + rows + "</ol></section>";
+  }
+
+  function list(b) {
+    const rows = (b.rows || []).map(function (r) {
+      return (
+        '<div class="list-row"><div class="list-body"><div class="list-label">' + esc(r.label) + "</div>" +
+          (r.sub ? '<div class="list-sub">' + esc(r.sub) + "</div>" : "") + "</div>" +
+        '<span class="list-value">' + esc(r.value) + "</span></div>"
+      );
+    }).join("");
+    return '<section class="card"><h4>' + esc(b.title || "") + '</h4><div class="list">' + rows + "</div></section>";
+  }
+
+  function renderBlock(b) {
+    if (!b || !b.type) return "";
+    if (b.type === "hero") return hero(b);
+    if (b.type === "bars") return bars(b);
+    if (b.type === "timeline") return timeline(b);
+    if (b.type === "ranks") return ranks(b);
+    if (b.type === "list") return list(b);
+    if (b.type === "note") return '<p class="note">' + esc(b.text) + "</p>";
+    return "";
+  }
+
+  /* ------------------------------------------------------------ turns */
+
+  function addUser(text) {
+    const turn = document.createElement("div");
+    turn.className = "turn user";
+    turn.innerHTML = '<div class="user-col"><div class="bubble">' + paragraphs(text) + "</div></div>";
+    chat.appendChild(turn);
+    scrollDown();
+    return turn;
+  }
+
+  function addBot(reply) {
+    const blocks = (reply.blocks || []).map(renderBlock).join("");
+    const chips = (reply.suggestions || []).map(function (s) {
+      return '<button class="chip" type="button" data-send="' + esc(s) + '">' + esc(s) + "</button>";
+    }).join("");
+    const fav = favButton(reply);
+    const age = ageMarkup(reply.data);
+
+    const turn = document.createElement("div");
+    turn.className = "turn bot";
+    turn.innerHTML =
+      '<div class="avatar" aria-hidden="true">M</div>' +
+      '<div class="payload">' +
+        '<div class="bubble">' + paragraphs(reply.text) + "</div>" +
+        (blocks ? '<div class="card-stack">' + blocks + "</div>" : "") +
+        fav +
+        (chips ? '<div class="chips">' + chips + "</div>" : "") +
+        age +
+      "</div>";
+    chat.appendChild(turn);
+    scrollToReply(turn);
+  }
+
+  function addTyping() {
+    const node = typingTpl.content.firstElementChild.cloneNode(true);
+    chat.appendChild(node);
+    scrollDown();
+    return node;
+  }
+
+  function toast(message) {
+    const old = wrap.querySelector(".toast");
+    if (old) old.remove();
+    const node = document.createElement("div");
+    node.className = "toast";
+    node.textContent = message;
+    wrap.appendChild(node);
+    setTimeout(function () { node.remove(); }, 4200);
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    sendBtn.disabled = busy;
+    clearBtn.disabled = busy;
+    refreshBtn.disabled = busy || refreshing;
+  }
+
+  /* ------------------------------------------------------------ signal */
+
+  function updateSignal() {
+    offlineBanner.hidden = navigator.onLine !== false && !networkDown;
+  }
+
+  // One small row under the question, with a Retry button.
+  function markFailed(text, turn) {
+    clearFailed();
+    if (!turn) return;
+    failed = { text: text, turn: turn };
+    const row = document.createElement("div");
+    row.className = "failed";
+    row.innerHTML =
+      '<span class="failed-text">No connection. Your question is saved.</span>' +
+      '<button class="retry" type="button">Retry</button>';
+    row.querySelector(".retry").addEventListener("click", function () {
+      retryFailed();
+    });
+    const col = turn.querySelector(".user-col") || turn;
+    col.appendChild(row);
+    scrollDown();
+  }
+
+  function clearFailed() {
+    if (!failed) return;
+    const row = failed.turn && failed.turn.querySelector(".failed");
+    if (row) row.remove();
+    failed = null;
+  }
+
+  // Send the same question again, without a second user bubble.
+  function retryFailed() {
+    if (!failed || state.busy) return;
+    const text = failed.text;
+    const turn = failed.turn;
+    clearFailed();
+    send(text, turn);
+  }
+
+  window.addEventListener("offline", function () {
+    networkDown = true;
+    updateSignal();
+  });
+
+  window.addEventListener("online", function () {
+    networkDown = false;
+    updateSignal();
+    if (failed && !state.busy) retryFailed();
+  });
+
+  updateSignal();
+
+  /* ------------------------------------------------------------ history */
+
+  function updateClearButton() {
+    const empty = history.length === 0;
+    clearBtn.hidden = empty;
+    if (empty) clearConfirm.hidden = true;
+  }
+
+  function saveHistory() {
+    if (history.length > MAX_TURNS) history = history.slice(-MAX_TURNS);
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(history));
+    } catch (err) {
+      history = history.slice(-12);
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(history)); } catch (err2) {}
+    }
+    updateClearButton();
+  }
+
+  function record(entry) {
+    history.push(entry);
+    saveHistory();
+  }
+
+  function restoreHistory() {
+    let raw = null;
+    try { raw = localStorage.getItem(STORE_KEY); } catch (err) { return; }
+    if (!raw) return;
+    let parsed = null;
+    try { parsed = JSON.parse(raw); } catch (err) { return; }
+    if (!Array.isArray(parsed) || !parsed.length) return;
+
+    history = parsed.slice(-MAX_TURNS);
+    intro.hidden = true;
+    history.forEach(function (entry) {
+      if (entry && entry.role === "user" && typeof entry.text === "string") {
+        addUser(entry.text);
+      } else if (entry && entry.role === "bot" && entry.reply) {
+        addBot(entry.reply);
+      }
+    });
+
+    const lastReply = history.slice().reverse().find(function (entry) {
+      return entry && entry.role === "bot" && entry.reply && entry.reply.context;
+    });
+    if (lastReply) state.context = lastReply.reply.context;
+
+    updateClearButton();
+    scrollDown();
+  }
+
+  function askClear() {
+    if (!history.length || state.busy) return;
+    clearConfirm.hidden = false;
+    clearCancel.focus();
+  }
+
+  function closeClear() {
+    clearConfirm.hidden = true;
+  }
+
+  function doClear() {
+    closeClear();
+    clearFailed();
+    history = [];
+    state.context = {};
+    try { localStorage.removeItem(STORE_KEY); } catch (err) {}
+    chat.querySelectorAll(".turn").forEach(function (node) { node.remove(); });
+    intro.hidden = false;
+    loadParks();
+    updateClearButton();
+    clearBtn.focus();
+  }
+
+  /* ------------------------------------------------------------ send */
+
+  // reuseTurn is set only by a retry: the question and its history entry already exist.
+  async function send(raw, reuseTurn, refresh) {
+    const message = String(raw == null ? input.value : raw).trim();
+    if (!message || state.busy) return;
+
+    hideSuggestions();
+    setBusy(true);
+    if (intro) intro.hidden = true;
+    let turn = reuseTurn || null;
+    if (!turn) {
+      turn = addUser(message);
+      record({ role: "user", text: message });
+      input.value = "";
+      resize();
+    }
+    const typing = addTyping();
+
+    try {
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: message,
+          context: state.context,
+          refresh: !!refresh,
+        }),
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const reply = await response.json();
+      state.context = reply.context || {};
+      typing.remove();
+      networkDown = false;
+      updateSignal();
+      addBot(reply);
+      record({ role: "bot", reply: reply });
+    } catch (err) {
+      typing.remove();
+      // TypeError means fetch never reached the server; a server error is not a signal drop.
+      networkDown = err && err.name === "TypeError";
+      updateSignal();
+      markFailed(message, turn);
+    } finally {
+      setBusy(false);
+      scrollDown();
+    }
+  }
+
+  /* ------------------------------------------------------------ refresh */
+
+  async function refreshNow() {
+    if (refreshing || state.busy) return;
+    refreshing = true;
+    setBusy(state.busy);
+    refreshBtn.classList.add("is-spinning");
+    if (!rideNames.length) loadRideNames();
+    try {
+      const lastUser = history.slice().reverse().find(function (entry) {
+        return entry && entry.role === "user" && typeof entry.text === "string";
+      });
+
+      // In a chat, ask the last question again, without a second question
+      // bubble. On the start screen, reload the cards and saved rides.
+      // intro.hidden is true in a chat, so ask the last question again.
+      if (intro.hidden && lastUser) {
+        const turns = chat.querySelectorAll(".turn.user");
+        await send(lastUser.text, turns.length ? turns[turns.length - 1] : undefined, true);
+      } else {
+        await loadParks(true);
+        await loadFavStrip(true);
+      }
+      // Say what the parks returned: live waits, or the last saved copy.
+      toast(lastStatus && lastStatus.state === "live"
+        ? "Live waits loaded"
+        : ((lastStatus && lastStatus.label) || "Waits refreshed"));
+    } finally {
+      refreshing = false;
+      refreshBtn.classList.remove("is-spinning");
+      refreshBtn.disabled = state.busy;
+    }
+  }
+
+  refreshBtn.addEventListener("click", refreshNow);
+
+  // Keep the age text true while the guest reads.
+  function refreshAgeLabels() {
+    document.querySelectorAll(".data-age").forEach(function (node) {
+      const at = node.getAttribute("data-at");
+      const text = node.querySelector(".da-text");
+      if (!text) return;
+      const data = {
+        at: at ? Number(at) : null,
+        state: node.getAttribute("data-state"),
+        label: node.getAttribute("data-label") || "Update time unknown",
+      };
+      text.textContent = ageText(data);
+      node.classList.toggle("is-cached", isCached(data));
+    });
+    if (lastStatus) renderStatus(lastStatus);
+  }
+
+  setInterval(refreshAgeLabels, 30000);
+
+  /* ------------------------------------------------------------ voice */
+
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  if (!SpeechRecognition) {
+    micBtn.hidden = true;
+  } else {
+    let recognition = null;
+    let listening = false;
+
+    micBtn.addEventListener("click", function () {
+      if (listening && recognition) {
+        recognition.stop();
+        return;
+      }
+      recognition = new SpeechRecognition();
+      recognition.lang = "en-US";
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      recognition.continuous = false;
+
+      recognition.onstart = function () {
+        listening = true;
+        micBtn.classList.add("is-listening");
+        input.placeholder = "Listening…";
+      };
+      recognition.onresult = function (event) {
+        const transcript = event.results[0][0].transcript;
+        input.value = transcript;
+        resize();
+        send(transcript);
+      };
+      recognition.onerror = function (event) {
+        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+          toast("Microphone is blocked. Allow it in your browser settings.");
+        } else if (event.error === "no-speech") {
+          toast("I did not hear anything. Tap the mic and try again.");
+        } else if (event.error !== "aborted") {
+          toast("Voice input failed. Type your question instead.");
+        }
+      };
+      recognition.onend = function () {
+        listening = false;
+        micBtn.classList.remove("is-listening");
+        input.placeholder = PLACEHOLDER;
+      };
+      try {
+        recognition.start();
+      } catch (err) {
+        listening = false;
+        micBtn.classList.remove("is-listening");
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------ ride names */
+
+  const PARK_SHORT = {
+    mk: "Magic Kingdom",
+    epcot: "EPCOT",
+    hs: "Hollywood",
+    ak: "Animal Kingdom",
+    tl: "Typhoon Lagoon",
+    bb: "Blizzard Beach",
+  };
+
+  let rideNames = [];
+  let namesLoading = false;
+  let lastSuggestKey = null;
+
+  function normName(text) {
+    return String(text || "")
+      .toLowerCase()
+      .replace(/[’]/g, "'")
+      .replace(/&/g, " and ")
+      .replace(/[^a-z0-9' ]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function nameTokens(text) {
+    const out = [];
+    const re = /[A-Za-z0-9'’]+/g;
+    let match;
+    while ((match = re.exec(text))) {
+      out.push({ text: match[0], start: match.index, end: match.index + match[0].length });
+    }
+    return out;
+  }
+
+  function nameScore(key, frag) {
+    if (key === frag) return 4;
+    if (key.startsWith(frag)) return 3;
+    if (key.includes(" " + frag)) return 2;
+    return 0;
+  }
+
+  // The longest run of up to four words at the caret that names a ride.
+  // Longer runs win, so "seven dwarfs" beats "dwarfs".
+  function findFragment(text) {
+    if (!rideNames.length) return null;
+    const toks = nameTokens(text);
+    if (!toks.length) return null;
+    const max = Math.min(4, toks.length);
+    for (let size = max; size >= 1; size--) {
+      const frag = normName(toks.slice(-size).map(function (t) { return t.text; }).join(" "));
+      if (frag.length < 2) continue;
+      const hits = [];
+      rideNames.forEach(function (item) {
+        const score = nameScore(item.key, frag);
+        if (score) hits.push({ name: item.name, park: item.park, key: item.key, score: score });
+      });
+      if (hits.length) {
+        hits.sort(function (a, b) {
+          return b.score - a.score || a.key.length - b.key.length || a.key.localeCompare(b.key);
+        });
+        return { start: toks[toks.length - size].start, hits: hits.slice(0, 4) };
+      }
+    }
+    return null;
+  }
+
+  function renderSuggestions() {
+    if (!rideSuggest) return;
+    const text = input.value;
+    if (text.trim().length < 2) {
+      hideSuggestions();
+      return;
+    }
+    const caret = input.selectionStart == null ? text.length : input.selectionStart;
+    const found = findFragment(text.slice(0, caret));
+    if (!found) {
+      hideSuggestions();
+      return;
+    }
+    const key = found.start + "|" + found.hits.map(function (r) { return r.name; }).join("|");
+    if (key === lastSuggestKey && !rideSuggest.hidden) return;
+    lastSuggestKey = key;
+    rideSuggest.innerHTML = found.hits.map(function (r) {
+      const park = PARK_SHORT[r.park] || "";
+      return (
+        '<button class="sug" type="button" data-sug="' + esc(r.name) + '">' +
+          '<span class="sug-name">' + esc(r.name) + "</span>" +
+          (park ? '<span class="sug-park">' + esc(park) + "</span>" : "") +
+        "</button>"
+      );
+    }).join("");
+    rideSuggest.hidden = false;
+  }
+
+  function hideSuggestions() {
+    if (!rideSuggest) return;
+    rideSuggest.hidden = true;
+    rideSuggest.innerHTML = "";
+    lastSuggestKey = null;
+  }
+
+  async function loadRideNames() {
+    if (namesLoading) return;
+    namesLoading = true;
+    try {
+      const res = await fetch("/api/names");
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      rideNames = (data.rides || [])
+        .map(function (r) {
+          return { name: r.name || "", park: r.park || "", key: normName(r.name) };
+        })
+        .filter(function (r) { return r.name && r.key; });
+    } catch (err) {
+      // Keep any names already loaded. The app still answers without them.
+    } finally {
+      namesLoading = false;
+    }
+  }
+
+  function applySuggestion(name) {
+    if (!name) return;
+    const text = input.value;
+    const caret = input.selectionStart == null ? text.length : input.selectionStart;
+    const found = findFragment(text.slice(0, caret));
+    const start = found ? found.start : caret;
+    input.value = text.slice(0, start) + name + text.slice(caret);
+    hideSuggestions();
+    input.focus();
+    const pos = start + name.length;
+    try { input.setSelectionRange(pos, pos); } catch (err) {}
+    resize();
+  }
+
+  loadRideNames();
+
+  /* ------------------------------------------------------------ input */
+
+  function resize() {
+    input.style.height = "auto";
+    const full = input.scrollHeight;
+    input.style.height = Math.min(full, 132) + "px";
+    input.style.overflowY = full > 132 ? "auto" : "hidden";
+  }
+
+  input.addEventListener("input", function () {
+    resize();
+    renderSuggestions();
+  });
+
+  input.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") {
+      hideSuggestions();
+      return;
+    }
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      send();
+    }
+  });
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    send();
+  });
+
+  document.addEventListener("click", function (event) {
+    const sugBtn = event.target.closest("[data-sug]");
+    if (sugBtn) {
+      applySuggestion(sugBtn.getAttribute("data-sug"));
+      return;
+    }
+    const favEdit = event.target.closest("[data-fav-edit]");
+    if (favEdit) {
+      editingFavs = !editingFavs;
+      favRides.classList.toggle("is-editing", editingFavs);
+      favEdit.textContent = editingFavs ? "Done" : "Edit";
+      favEdit.setAttribute("aria-pressed", String(editingFavs));
+      return;
+    }
+    const favBtn = event.target.closest("[data-fav]");
+    if (favBtn) {
+      toggleFav(
+        favBtn.getAttribute("data-fav"),
+        favBtn.getAttribute("data-fav-name"),
+        favBtn.getAttribute("data-fav-park"),
+        favBtn
+      );
+      return;
+    }
+    const unfavBtn = event.target.closest("[data-unfav]");
+    if (unfavBtn) {
+      removeFav(unfavBtn.getAttribute("data-unfav"));
+      return;
+    }
+    const ask = event.target.closest("[data-ask]");
+    if (ask) {
+      send(ask.getAttribute("data-ask"));
+      return;
+    }
+    const target = event.target.closest("[data-send]");
+    if (target) send(target.getAttribute("data-send"));
+    if (!event.target.closest(".composer-wrap")) hideSuggestions();
+  });
+
+  clearBtn.addEventListener("click", function (event) {
+    event.stopPropagation();
+    askClear();
+  });
+  clearOk.addEventListener("click", function (event) {
+    event.stopPropagation();
+    doClear();
+  });
+  clearCancel.addEventListener("click", function (event) {
+    event.stopPropagation();
+    closeClear();
+  });
+  clearConfirm.addEventListener("click", function (event) { event.stopPropagation(); });
+
+  document.addEventListener("click", function () {
+    if (!clearConfirm.hidden) closeClear();
+  });
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && !clearConfirm.hidden) closeClear();
+  });
+
+  restoreHistory();
+  resize();
+})();

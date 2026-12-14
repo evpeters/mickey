@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Your Rides — mockups</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Grandstander:wght@700;800&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  html { background: #0a0a0c; }
+  body {
+    min-height: 100vh;
+    margin: 0;
+    padding: 34px 36px 42px;
+    background:
+      radial-gradient(720px 380px at 12% -10%, rgba(230, 34, 42, 0.18), transparent 62%),
+      radial-gradient(620px 420px at 96% 4%, rgba(255, 199, 44, 0.1), transparent 60%),
+      #0a0a0c;
+    color: #f8f5ef;
+    font-family: "Poppins", system-ui, -apple-system, sans-serif;
+  }
+  h1 {
+    font-family: "Grandstander", sans-serif;
+    font-size: 27px;
+    margin: 0 0 6px;
+    letter-spacing: -0.01em;
+  }
+  .lede { margin: 0 0 26px; color: #a29d93; font-size: 13px; line-height: 1.5; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 26px 28px;
+    max-width: 920px;
+    align-items: start;
+  }
+
+  .tag {
+    display: flex;
+    align-items: baseline;
+    gap: 9px;
+    margin: 0 0 8px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: #ffc72c;
+  }
+  .tag small {
+    font-size: 10px;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+    color: #a29d93;
+  }
+
+  .phone {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 13px 13px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 18px;
+    background: #0d0d10;
+    box-shadow: 0 18px 40px -30px #000;
+    overflow: hidden;
+  }
+
+  .context {
+    margin: 0 2px 4px;
+    padding-left: 8px;
+    border-left: 2px solid rgba(230, 34, 42, 0.55);
+    font-size: 10.5px;
+    line-height: 1.5;
+    color: #a29d93;
+    opacity: 0.7;
+  }
+
+  /* shared */
+  .rides { display: flex; flex-direction: column; gap: 7px; }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #a29d93;
+  }
+  .head .right {
+    margin-left: auto;
+    font-weight: 400;
+    letter-spacing: 0.04em;
+    text-transform: none;
+    font-size: 10px;
+  }
+  .card {
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 12px;
+    background: #151518;
+    overflow: hidden;
+  }
+  .row { display: flex; align-items: center; gap: 9px; padding: 9px 10px; }
+  .row + .row { border-top: 1px solid rgba(255, 255, 255, 0.07); }
+  .names { flex: 1; min-width: 0; }
+  .names b {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .names i {
+    display: block;
+    margin-top: 1px;
+    font-style: normal;
+    font-size: 9.5px;
+    color: #a29d93;
+  }
+  .w {
+    flex: none;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: transparent;
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .w.high { color: #ffc06a; border-color: rgba(255, 169, 60, 0.45); background: rgba(255, 169, 60, 0.1); }
+  .w.low { color: #9fe5ad; border-color: rgba(116, 214, 138, 0.4); background: rgba(116, 214, 138, 0.08); }
+  .w.down { color: #a29d93; }
+  .x {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #8a857d;
+    font: inherit;
+    font-size: 15px;
+    line-height: 1;
+  }
+
+  /* A */
+  .a .row { padding: 10px; }
+  .a .x { background: rgba(255, 255, 255, 0.04); }
+
+  /* B */
+  .b .bhead { display: flex; align-items: center; }
+  .edit {
+    margin-left: auto;
+    border: 0;
+    background: transparent;
+    color: #ffe08a;
+    font: inherit;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 0;
+  }
+  .scroller { position: relative; display: flex; gap: 7px; padding-right: 18px; overflow: hidden; }
+  .chip {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    flex: none;
+    padding: 7px 10px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 999px;
+    background: #151518;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .chip b { font-weight: 500; }
+  .chip i { font-style: normal; font-size: 9px; color: #a29d93; }
+  .chip em {
+    font-style: normal;
+    font-family: "Grandstander", sans-serif;
+    font-weight: 800;
+    font-size: 14px;
+    color: #ffe08a;
+  }
+  .chip.down em { color: #a29d93; }
+  .fade {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 30px;
+    background: linear-gradient(90deg, transparent, #0d0d10 72%);
+  }
+
+  /* C */
+  .focus {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 11px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 12px;
+    background: #151518;
+  }
+  .focus .names b { font-size: 13px; }
+  .big {
+    font-family: "Grandstander", sans-serif;
+    font-weight: 800;
+    font-size: 27px;
+    line-height: 1;
+    color: #ffe08a;
+    font-variant-numeric: tabular-nums;
+  }
+  .big span {
+    margin-left: 3px;
+    font-family: "Poppins", sans-serif;
+    font-size: 9px;
+    font-weight: 500;
+    color: #a29d93;
+  }
+  .mini-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .mini {
+    padding: 6px 9px;
+    border: 1px dashed rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+    font-size: 10.5px;
+    color: #d8d2c6;
+  }
+  .mini b { font-weight: 600; color: #ffe08a; }
+  .mini.down b { color: #a29d93; }
+  .mini.add { border-style: solid; color: #a29d93; }
+
+  /* D */
+  .summarybar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 11px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 12px;
+    background: #151518;
+    font-size: 11.5px;
+  }
+  .summarybar .sum {
+    color: #a29d93;
+    font-size: 10.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .summarybar .caret { margin-left: auto; color: #a29d93; font-size: 11px; }
+  .state {
+    margin: 1px 0 0;
+    font-size: 9px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #6f6a64;
+  }
+  .gap { display: flex; align-items: center; gap: 8px; color: #6f6a64; font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; }
+  .gap::before, .gap::after { content: ""; flex: 1; height: 1px; background: rgba(255, 255, 255, 0.07); }
+
+  /* composer */
+  .mockcomposer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 2px;
+    padding-top: 9px;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .mic {
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.05);
+    color: #a29d93;
+    font-size: 12px;
+  }
+  .field {
+    flex: 1;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 999px;
+    background: #151518;
+    color: #6f6a64;
+    font-size: 11px;
+  }
+  .sendbtn {
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: radial-gradient(circle at 34% 26%, #ffe293, #ffc72c 58%, #e6a400);
+    color: #141416;
+    font-size: 13px;
+  }
+</style>
+</head>
+<body>
+  <h1>“Your rides” — four options</h1>
+  <p class="lede">The same three saved rides in each. Dark theme, phone width. The section sits just above the composer.</p>
+
+  <div class="grid">
+    <section>
+      <div class="tag">A · Clean list <small>one row per ride</small></div>
+      <div class="phone a">
+        <p class="context">Space Mountain is at 45 minutes right now. That is 25 above the Magic Kingdom median.</p>
+        <div class="rides">
+          <div class="head"><span>Your rides</span><span class="right">3 saved</span></div>
+          <div class="card">
+            <div class="row">
+              <div class="names"><b>Space Mountain</b><i>Magic Kingdom</i></div>
+              <span class="w high">45 min</span>
+              <span class="x">×</span>
+            </div>
+            <div class="row">
+              <div class="names"><b>Dumbo the Flying Elephant</b><i>Magic Kingdom</i></div>
+              <span class="w low">15 min</span>
+              <span class="x">×</span>
+            </div>
+            <div class="row">
+              <div class="names"><b>Rise of the Resistance</b><i>Hollywood Studios</i></div>
+              <span class="w down">Down</span>
+              <span class="x">×</span>
+            </div>
+          </div>
+        </div>
+        <div class="mockcomposer"><span class="mic">◉</span><span class="field">Ask about a ride…</span><span class="sendbtn">➤</span></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="tag">B · One line <small>scrolls sideways · Edit removes</small></div>
+      <div class="phone b">
+        <p class="context">Space Mountain is at 45 minutes right now. That is 25 above the Magic Kingdom median.</p>
+        <div class="rides">
+          <div class="head bhead"><span>Your rides · 3</span><span class="edit">Edit</span></div>
+          <div class="scroller">
+            <span class="chip"><b>Space Mountain</b><em>45</em><i>min</i></span>
+            <span class="chip"><b>Dumbo</b><em>15</em><i>min</i></span>
+            <span class="chip down"><b>Rise of the Resistance</b><em>—</em></span>
+            <span class="fade"></span>
+          </div>
+        </div>
+        <div class="mockcomposer"><span class="mic">◉</span><span class="field">Ask about a ride…</span><span class="sendbtn">➤</span></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="tag">C · One focus ride <small>then small chips</small></div>
+      <div class="phone c">
+        <p class="context">Space Mountain is at 45 minutes right now. That is 25 above the Magic Kingdom median.</p>
+        <div class="rides">
+          <div class="head"><span>Your rides</span><span class="right">3 saved</span></div>
+          <div class="focus">
+            <div class="names"><b>Space Mountain</b><i>Magic Kingdom</i></div>
+            <span class="big">45<span>min</span></span>
+            <span class="x">×</span>
+          </div>
+          <div class="mini-row">
+            <span class="mini"><b>15</b> Dumbo</span>
+            <span class="mini down"><b>—</b> Rise of the Resistance</span>
+            <span class="mini add">+</span>
+          </div>
+        </div>
+        <div class="mockcomposer"><span class="mic">◉</span><span class="field">Ask about a ride…</span><span class="sendbtn">➤</span></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="tag">D · Summary bar <small>one line · opens to a list</small></div>
+      <div class="phone d">
+        <p class="context">Space Mountain is at 45 minutes right now. That is 25 above the Magic Kingdom median.</p>
+        <div class="rides">
+          <div class="summarybar">
+            <span>Your rides</span>
+            <span class="sum">3 saved · Dumbo 15 min</span>
+            <span class="caret">⌄</span>
+          </div>
+          <p class="state">closed</p>
+        </div>
+        <div class="gap">tap to open</div>
+        <div class="rides">
+          <div class="summarybar">
+            <span>Your rides · 3</span>
+            <span class="caret">⌃</span>
+          </div>
+          <div class="card">
+            <div class="row">
+              <div class="names"><b>Space Mountain</b><i>Magic Kingdom</i></div>
+              <span class="w high">45 min</span>
+              <span class="x">×</span>
+            </div>
+            <div class="row">
+              <div class="names"><b>Dumbo the Flying Elephant</b><i>Magic Kingdom</i></div>
+              <span class="w low">15 min</span>
+              <span class="x">×</span>
+            </div>
+            <div class="row">
+              <div class="names"><b>Rise of the Resistance</b><i>Hollywood Studios</i></div>
+              <span class="w down">Down</span>
+              <span class="x">×</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

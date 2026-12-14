@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: mickey
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: MICKEY_CACHE_DIR
+        value: /tmp/mickey-cache
