@@ -19,10 +19,8 @@
   const typingTpl = document.getElementById("typingTpl");
   const wrap = document.querySelector(".composer-wrap");
   const themeSwitch = document.getElementById("themeSwitch");
-  const clearBtn = document.getElementById("clearChat");
-  const clearConfirm = document.getElementById("clearConfirm");
-  const clearOk = document.getElementById("clearOk");
-  const clearCancel = document.getElementById("clearCancel");
+  const undoBar = document.getElementById("undoBar");
+  const undoBtn = document.getElementById("undoClear");
   const offlineBanner = document.getElementById("offlineBanner");
   const rideSuggest = document.getElementById("rideSuggest");
 
@@ -577,7 +575,6 @@
   function setBusy(busy) {
     state.busy = busy;
     sendBtn.disabled = busy;
-    clearBtn.disabled = busy;
     refreshBtn.disabled = busy || refreshing;
   }
 
@@ -636,12 +633,6 @@
 
   /* ------------------------------------------------------------ history */
 
-  function updateClearButton() {
-    const empty = history.length === 0;
-    clearBtn.hidden = empty;
-    if (empty) clearConfirm.hidden = true;
-  }
-
   function saveHistory() {
     if (history.length > MAX_TURNS) history = history.slice(-MAX_TURNS);
     try {
@@ -650,7 +641,6 @@
       history = history.slice(-12);
       try { localStorage.setItem(STORE_KEY, JSON.stringify(history)); } catch (err2) {}
     }
-    updateClearButton();
   }
 
   function record(entry) {
@@ -668,45 +658,133 @@
 
     history = parsed.slice(-MAX_TURNS);
     intro.hidden = true;
-    history.forEach(function (entry) {
-      if (entry && entry.role === "user" && typeof entry.text === "string") {
-        addUser(entry.text);
-      } else if (entry && entry.role === "bot" && entry.reply) {
-        addBot(entry.reply);
-      }
-    });
+    renderHistory(history);
 
     const lastReply = history.slice().reverse().find(function (entry) {
       return entry && entry.role === "bot" && entry.reply && entry.reply.context;
     });
     if (lastReply) state.context = lastReply.reply.context;
 
-    updateClearButton();
     scrollDown();
   }
 
-  function askClear() {
-    if (!history.length || state.busy) return;
-    clearConfirm.hidden = false;
-    clearCancel.focus();
+  function renderHistory(entries) {
+    chat.querySelectorAll(".turn").forEach(function (node) { node.remove(); });
+    entries.forEach(function (entry) {
+      if (entry && entry.role === "user" && typeof entry.text === "string") {
+        addUser(entry.text);
+      } else if (entry && entry.role === "bot" && entry.reply) {
+        addBot(entry.reply);
+      }
+    });
   }
 
-  function closeClear() {
-    clearConfirm.hidden = true;
+  /* ------------------------------------------------------------ clear and undo */
+
+  let undoState = null;
+  let undoTimer = null;
+
+  function hideUndo() {
+    clearTimeout(undoTimer);
+    undoTimer = null;
+    undoBar.hidden = true;
   }
 
-  function doClear() {
-    closeClear();
+  function showUndo() {
+    clearTimeout(undoTimer);
+    undoBar.hidden = false;
+    undoTimer = setTimeout(function () {
+      undoState = null;
+      undoBar.hidden = true;
+    }, 3000);
+  }
+
+  function clearChat() {
     clearFailed();
+    undoState = { history: history.slice(), context: Object.assign({}, state.context) };
     history = [];
     state.context = {};
     try { localStorage.removeItem(STORE_KEY); } catch (err) {}
     chat.querySelectorAll(".turn").forEach(function (node) { node.remove(); });
+    chat.scrollTop = 0;
     intro.hidden = false;
     loadParks();
-    updateClearButton();
-    clearBtn.focus();
+    showUndo();
   }
+
+  function undoClear() {
+    if (!undoState) return;
+    history = undoState.history;
+    state.context = undoState.context;
+    undoState = null;
+    hideUndo();
+    saveHistory();
+    intro.hidden = history.length > 0;
+    renderHistory(history);
+    scrollDown();
+  }
+
+  /* ------------------------------------------------------------ swipe right to clear */
+
+  // A sideways drag of this many pixels clears the chat, like going back a page.
+  const SWIPE_PX = 70;
+  let drag = null;
+
+  function mayStartDrag(event) {
+    if (!history.length || state.busy) return false;
+    if (event.pointerType === "mouse" && event.button !== 0) return false;
+    return !event.target.closest("button, a, input, textarea, .composer-wrap");
+  }
+
+  chat.addEventListener("pointerdown", function (event) {
+    if (!mayStartDrag(event)) return;
+    drag = { x: event.clientX, y: event.clientY, dx: 0, locked: false, id: event.pointerId };
+  });
+
+  chat.addEventListener("pointermove", function (event) {
+    if (!drag || event.pointerId !== drag.id) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (!drag.locked) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      // A mostly up or down move is a scroll, so it never clears the chat.
+      if (Math.abs(dy) >= Math.abs(dx)) {
+        drag = null;
+        return;
+      }
+      drag.locked = true;
+      chat.style.transition = "none";
+    }
+    drag.dx = Math.max(0, dx);
+    chat.style.transform = "translateX(" + drag.dx + "px)";
+    chat.style.opacity = String(Math.max(0.3, 1 - drag.dx / 360));
+  });
+
+  function endDrag(event) {
+    if (!drag || (event && event.pointerId !== drag.id)) return;
+    const passed = drag.dx >= SWIPE_PX;
+    drag = null;
+    chat.style.transition = "transform 0.2s ease, opacity 0.2s ease";
+    if (passed) {
+      chat.style.transform = "translateX(105%)";
+      chat.style.opacity = "0";
+      setTimeout(function () {
+        chat.style.transition = "none";
+        chat.style.transform = "";
+        chat.style.opacity = "";
+        clearChat();
+        requestAnimationFrame(function () {
+          chat.style.transition = "transform 0.2s ease, opacity 0.2s ease";
+        });
+      }, 190);
+    } else {
+      chat.style.transform = "";
+      chat.style.opacity = "";
+    }
+  }
+
+  chat.addEventListener("pointerup", endDrag);
+  chat.addEventListener("pointercancel", endDrag);
 
   /* ------------------------------------------------------------ send */
 
@@ -1073,27 +1151,7 @@
     if (!event.target.closest(".composer-wrap")) hideSuggestions();
   });
 
-  clearBtn.addEventListener("click", function (event) {
-    event.stopPropagation();
-    askClear();
-  });
-  clearOk.addEventListener("click", function (event) {
-    event.stopPropagation();
-    doClear();
-  });
-  clearCancel.addEventListener("click", function (event) {
-    event.stopPropagation();
-    closeClear();
-  });
-  clearConfirm.addEventListener("click", function (event) { event.stopPropagation(); });
-
-  document.addEventListener("click", function () {
-    if (!clearConfirm.hidden) closeClear();
-  });
-
-  document.addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && !clearConfirm.hidden) closeClear();
-  });
+  undoBtn.addEventListener("click", undoClear);
 
   restoreHistory();
   resize();

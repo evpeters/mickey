@@ -41,9 +41,6 @@
       <button class="refresh" id="refresh" type="button" aria-label="Refresh waits" title="Refresh waits">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4h-4"/></svg>
       </button>
-      <button class="clear-chat" id="clearChat" type="button" aria-label="Clear chat" title="Clear chat" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>
-      </button>
       <button class="theme-switch" id="themeSwitch" type="button" role="switch" aria-checked="true" aria-label="Light theme. Switch to dark." title="Light while the sun is up, dark after sunset">
         <span class="ts-track" aria-hidden="true">
           <span class="ts-ico ts-sun">
@@ -57,14 +54,6 @@
       </button>
     </div>
   </header>
-
-  <div class="clear-confirm" id="clearConfirm" role="alertdialog" aria-label="Clear this chat" hidden>
-    <p>Clear this chat?</p>
-    <div class="cc-actions">
-      <button class="cc-btn cc-keep" id="clearCancel" type="button">Keep</button>
-      <button class="cc-btn cc-ok" id="clearOk" type="button">Clear</button>
-    </div>
-  </div>
 
   <main class="chat" id="chat" role="log" aria-live="polite" aria-label="Conversation">
     <section class="intro" id="intro">
@@ -96,6 +85,11 @@
     <p class="fineprint">
       Live data from <a href="https://themeparks.wiki" target="_blank" rel="noopener">ThemeParks.wiki</a> · Unofficial
     </p>
+  </div>
+
+  <div class="undo-bar" id="undoBar" role="status" hidden>
+    <span>Chat cleared</span>
+    <button class="undo-btn" id="undoClear" type="button">Undo</button>
   </div>
 </div>
 
