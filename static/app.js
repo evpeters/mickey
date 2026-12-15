@@ -305,6 +305,47 @@
   let tickTrack = null;
   let tickHalf = 0;
   let tickOffset = 0;
+  let tickerRowsCache = [];
+
+  const TICKER_PARKS = ["mk", "epcot", "hs", "ak"];
+  const LAST_PARK_KEY = "mickey.lastPark.v1";
+  let lastPark = "";
+
+  function tickerParkKey(value) {
+    const short = parkKey(value);
+    if (short === "ep") return "epcot";
+    return short && TICKER_PARKS.indexOf(short) !== -1 ? short : "";
+  }
+
+  function loadLastPark() {
+    try {
+      const saved = localStorage.getItem(LAST_PARK_KEY) || "";
+      if (TICKER_PARKS.indexOf(saved) !== -1) lastPark = saved;
+    } catch (err) {}
+  }
+
+  function rememberPark(context) {
+    const key = tickerParkKey(context && context.park);
+    if (!key || key === lastPark) return;
+    lastPark = key;
+    try { localStorage.setItem(LAST_PARK_KEY, key); } catch (err) {}
+    // The chat hides the start screen, so reorder the cached strip now; it is
+    // ready when the chat clears, even if the next data load fails.
+    if (tickerRowsCache.length) renderTicker(tickerRowsCache);
+  }
+
+  // The last park asked about comes first; the other parks keep their order.
+  // Rides inside each park keep the longest-wait-first order from the server.
+  function orderTickerRows(rows) {
+    if (!lastPark) return rows;
+    const first = [];
+    const rest = [];
+    rows.forEach(function (ride) {
+      if (tickerParkKey(ride.park) === lastPark) first.push(ride);
+      else rest.push(ride);
+    });
+    return first.concat(rest);
+  }
 
   // A refresh on the same rides only rewrites the numbers, so the strip keeps
   // the place it had reached and the far parks still scroll past.
@@ -323,23 +364,26 @@
 
   function renderTicker(rows) {
     if (!ticker) return;
-    if (!rows || !rows.length) {
+    tickerRowsCache = Array.isArray(rows) ? rows.slice() : [];
+    if (!tickerRowsCache.length) {
       ticker.hidden = true;
       ticker.innerHTML = "";
       tickerIds = "";
       return;
     }
+    const ordered = orderTickerRows(tickerRowsCache);
 
-    // Compare the set, not the order: the waits change the order on every
-    // refresh, and a new order must not send the strip back to the start.
-    const ids = rows.map(function (ride) { return ride.id; }).sort().join(",");
-    if (ticker.querySelector(".ticker-track") && ids === tickerIds) {
-      updateTicker(rows);
+    // Compare the set and park order: waits change the rides on every refresh
+    // without sending the strip back to the start, but a park change rebuilds.
+    const ids = ordered.map(function (ride) { return ride.id; }).sort().join(",");
+    const orderKey = ids + "|" + lastPark;
+    if (ticker.querySelector(".ticker-track") && orderKey === tickerIds) {
+      updateTicker(tickerRowsCache);
       return;
     }
 
-    // The rides themselves changed: rebuild, and keep the place we had reached.
-    const one = rows.map(tickChip).join("");
+    // The rides or park order changed: rebuild, and keep the place we reached.
+    const one = ordered.map(tickChip).join("");
     // The row is drawn twice, so the loop has no gap when it wraps.
     ticker.innerHTML =
       '<div class="ticker-track">' +
@@ -347,7 +391,7 @@
         '<span class="ticker-row" aria-hidden="true">' + one + "</span>" +
       "</div>";
     ticker.hidden = false;
-    tickerIds = ids;
+    tickerIds = orderKey;
 
     tickTrack = ticker.firstElementChild;
     if (!tickTrack) return;
@@ -480,6 +524,7 @@
     }
   }
 
+  loadLastPark();
   loadParks();
 
   setInterval(function () {
@@ -1213,7 +1258,10 @@
     const lastReply = history.slice().reverse().find(function (entry) {
       return entry && entry.role === "bot" && entry.reply && entry.reply.context;
     });
-    if (lastReply) state.context = lastReply.reply.context;
+    if (lastReply) {
+      state.context = lastReply.reply.context;
+      rememberPark(state.context);
+    }
 
     scrollDown();
   }
@@ -1258,6 +1306,9 @@
     chat.querySelectorAll(".turn").forEach(function (node) { node.remove(); });
     intro.hidden = false;
     syncHomeScroll();
+    // Start the strip at the first ride of the last park asked about.
+    tickOffset = 0;
+    paintTicker();
     loadParks();
     showUndo();
   }
@@ -1377,6 +1428,7 @@
       if (!response.ok) throw new Error("HTTP " + response.status);
       const reply = await response.json();
       state.context = reply.context || {};
+      rememberPark(state.context);
       typing.remove();
       networkDown = false;
       updateSignal();
