@@ -101,6 +101,7 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow: hidden;
+  overscroll-behavior: none;
 }
 
 .app {
@@ -274,6 +275,12 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
   overscroll-behavior: contain;
+}
+
+/* The start screen fits in one view, so it should not move when swiped. */
+.chat.is-home {
+  overflow-y: hidden;
+  overscroll-behavior: none;
 }
 
 .chat::-webkit-scrollbar { width: 8px; }
@@ -2218,7 +2225,6 @@ body.lock-body { overflow: auto; }
 /* ---------------------------------------------------------------- responsive */
 
 @media (max-width: 560px) {
-  .intro { margin-top: 18px; }
   .lock-title { font-size: 31px; }
 }
 

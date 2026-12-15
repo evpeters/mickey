@@ -643,7 +643,15 @@
       .join("");
   }
 
+  // The start screen fits on one page, so lock scrolling until a chat starts.
+  function syncHomeScroll() {
+    const home = !intro.hidden;
+    chat.classList.toggle("is-home", home);
+    if (home) chat.scrollTop = 0;
+  }
+
   function scrollDown() {
+    if (!intro.hidden) return;
     function toEnd() { chat.scrollTop = chat.scrollHeight; }
     requestAnimationFrame(toEnd);
     setTimeout(toEnd, 180);
@@ -1001,6 +1009,7 @@
 
     history = parsed.slice(-MAX_TURNS);
     intro.hidden = true;
+    syncHomeScroll();
     renderHistory(history);
 
     const lastReply = history.slice().reverse().find(function (entry) {
@@ -1049,8 +1058,8 @@
     state.context = {};
     try { localStorage.removeItem(STORE_KEY); } catch (err) {}
     chat.querySelectorAll(".turn").forEach(function (node) { node.remove(); });
-    chat.scrollTop = 0;
     intro.hidden = false;
+    syncHomeScroll();
     loadParks();
     showUndo();
   }
@@ -1063,6 +1072,7 @@
     hideUndo();
     saveHistory();
     intro.hidden = history.length > 0;
+    syncHomeScroll();
     renderHistory(history);
     scrollDown();
   }
@@ -1146,6 +1156,7 @@
     hideSuggestions();
     setBusy(true);
     if (intro) intro.hidden = true;
+    syncHomeScroll();
     let turn = reuseTurn || null;
     if (!turn) {
       turn = addUser(message);
