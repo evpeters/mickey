@@ -393,11 +393,13 @@ def _restaurants_from_live(park_key: str, payload: dict) -> list[dict]:
 
 
 def ride_stats(rides: list[dict]) -> dict:
+    """Wait stats for active rides, with an average of the top five waits."""
     open_rides = [r for r in rides if r["status"] == "OPERATING" and r["wait"] is not None]
     waits = sorted(r["wait"] for r in open_rides)
     median = int(round(statistics.median(waits))) if waits else None
     longest = max(open_rides, key=lambda r: r["wait"], default=None)
     shortest = min(open_rides, key=lambda r: r["wait"], default=None)
+    top = waits[-5:]
     return {
         "median": median,
         "open_count": len(open_rides),
@@ -405,6 +407,7 @@ def ride_stats(rides: list[dict]) -> dict:
         "longest": longest,
         "shortest": shortest,
         "average": int(round(sum(waits) / len(waits))) if waits else None,
+        "top_average": int(round(sum(top) / len(top))) if top else None,
     }
 
 

@@ -159,7 +159,7 @@ async def bootstrap(refresh: bool = False) -> dict:
                 "ak": "Animal Kingdom",
             }.get(key, parkdata.PARKS[key]["name"]),
             "tone": parkdata.PARKS[key]["tone"],
-            "average": stats.get("average"),
+            "average": stats.get("top_average"),
             "open_count": stats.get("open_count", 0),
             "down": down,
             "state": state.get("state"),

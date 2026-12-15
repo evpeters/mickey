@@ -253,7 +253,7 @@
           "</span>" +
         "</span>" +
         '<span class="t-stub"><b>' + esc(average) + "</b><span>" +
-          (p.average != null ? "wait<br>avg" : "no<br>waits") +
+          (p.average != null ? "min<br>avg" : "no<br>waits") +
         "</span></span>" +
       "</button>"
     );
