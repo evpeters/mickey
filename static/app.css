@@ -549,13 +549,17 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 .t-stub {
   flex: none;
   width: 76px;
-  border-left: 1.5px dashed rgba(255, 247, 232, 0.48);
+  /* Repeating gradient, not a dashed border: iOS Safari drops thin dashed borders. */
+  background-image: repeating-linear-gradient(180deg, rgba(255, 247, 232, 0.48) 0 4px, transparent 4px 8px);
+  background-repeat: no-repeat;
+  background-size: 1.5px 100%;
+  background-position: left top;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 1px;
-  padding: 4px 0;
+  padding: 4px 0 4px 1.5px;
 }
 
 .t-stub b {
@@ -577,7 +581,9 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   line-height: 1.25;
 }
 
-.park-card.plain .t-stub { border-left-color: var(--line-strong); }
+.park-card.plain .t-stub {
+  background-image: repeating-linear-gradient(180deg, var(--line-strong) 0 4px, transparent 4px 8px);
+}
 .park-card.plain .t-stub b { color: var(--ink); }
 .park-card.plain .t-stub span { color: var(--muted); }
 .park-card.is-closed .t-stub b { opacity: 0.65; }
@@ -657,8 +663,11 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 .tick-wait {
   display: inline-flex;
   align-items: baseline;
-  padding-left: 8px;
-  border-left: 1.5px dashed var(--line-strong);
+  padding-left: 9.5px;
+  background-image: repeating-linear-gradient(180deg, var(--line-strong) 0 4px, transparent 4px 8px);
+  background-repeat: no-repeat;
+  background-size: 1.5px 100%;
+  background-position: left top;
   font-family: var(--display);
   font-weight: 800;
   font-size: 16px;
@@ -1106,16 +1115,21 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 .h-stub {
   flex: none;
   width: 78px;
-  border-left: 1.5px dashed rgba(255, 247, 232, 0.48);
+  background-image: repeating-linear-gradient(180deg, rgba(255, 247, 232, 0.48) 0 4px, transparent 4px 8px);
+  background-repeat: no-repeat;
+  background-size: 1.5px 100%;
+  background-position: left top;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 1px;
-  padding: 6px 0;
+  padding: 6px 0 6px 1.5px;
 }
 
-.hero.plain .h-stub { border-left-color: var(--line-strong); }
+.hero.plain .h-stub {
+  background-image: repeating-linear-gradient(180deg, var(--line-strong) 0 4px, transparent 4px 8px);
+}
 
 .h-stub b {
   font-family: var(--display);
@@ -1158,7 +1172,10 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   row-gap: 9px;
 }
 
-.stats.four .stat:nth-child(3) { border-left: 0; }
+.stats.four .stat:nth-child(3) {
+  padding-left: 5px;
+  background-image: none;
+}
 
 .stat {
   flex: 1;
@@ -1171,7 +1188,13 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   text-align: center;
 }
 
-.stat + .stat { border-left: 1.5px dashed var(--line); }
+.stat + .stat {
+  padding-left: 6.5px;
+  background-image: repeating-linear-gradient(180deg, var(--line) 0 4px, transparent 4px 8px);
+  background-repeat: no-repeat;
+  background-size: 1.5px 100%;
+  background-position: left top;
+}
 
 .stat span {
   font-size: 7px;
@@ -1223,7 +1246,13 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 .bars-card { padding-bottom: 4px; }
 
 .bar-row { padding: 7px 0 8px; }
-.bar-row + .bar-row { border-top: 1.5px dashed var(--line); }
+.bar-row + .bar-row {
+  padding-top: 8.5px;
+  background-image: repeating-linear-gradient(90deg, var(--line) 0 4px, transparent 4px 8px);
+  background-repeat: no-repeat;
+  background-size: 100% 1.5px;
+  background-position: left top;
+}
 
 .bar-head {
   display: flex;
@@ -1340,7 +1369,10 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   height: 54px;
   margin: 11px -14px 0;
   padding: 0 14px;
-  border-top: 1.5px dashed var(--line-strong);
+  background-image: repeating-linear-gradient(90deg, var(--line-strong) 0 4px, transparent 4px 8px);
+  background-repeat: no-repeat;
+  background-size: 100% 1.5px;
+  background-position: left top;
 }
 
 .bs-l span {
@@ -1405,7 +1437,13 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   padding: 9px 0;
 }
 
-.ranks li + li { border-top: 1.5px dashed var(--line); }
+.ranks li + li {
+  padding-top: 10.5px;
+  background-image: repeating-linear-gradient(90deg, var(--line) 0 4px, transparent 4px 8px);
+  background-repeat: no-repeat;
+  background-size: 100% 1.5px;
+  background-position: left top;
+}
 .ranks li:last-child { padding-bottom: 6px; }
 
 .rank-n {
@@ -1416,7 +1454,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   display: grid;
   place-items: center;
   background: var(--hover);
-  border: 1.5px dashed var(--line-strong);
+  border: 1.5px solid var(--line-strong);
   color: var(--ink);
   font-family: var(--display);
   font-weight: 800;
@@ -1451,7 +1489,13 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   padding: 8px 0;
 }
 
-.list-row + .list-row { border-top: 1.5px dashed var(--line); }
+.list-row + .list-row {
+  padding-top: 9.5px;
+  background-image: repeating-linear-gradient(90deg, var(--line) 0 4px, transparent 4px 8px);
+  background-repeat: no-repeat;
+  background-size: 100% 1.5px;
+  background-position: left top;
+}
 .list-row:last-child { padding-bottom: 7px; }
 
 .list-body { flex: 1; min-width: 0; }
@@ -1655,7 +1699,13 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   cursor: pointer;
 }
 
-.sug + .sug { border-top: 1.5px dashed var(--line); }
+.sug + .sug {
+  padding-top: 11.5px;
+  background-image: repeating-linear-gradient(90deg, var(--line) 0 4px, transparent 4px 8px);
+  background-repeat: no-repeat;
+  background-size: 100% 1.5px;
+  background-position: left top;
+}
 .sug:hover { background: var(--hover); }
 
 .sug-name {
@@ -2040,7 +2090,10 @@ body.lock-body { overflow: auto; }
   gap: 10px;
   height: 55px;
   margin: 0 20px;
-  border-top: 1.5px dashed var(--line-strong);
+  background-image: repeating-linear-gradient(90deg, var(--line-strong) 0 4px, transparent 4px 8px);
+  background-repeat: no-repeat;
+  background-size: 100% 1.5px;
+  background-position: left top;
 }
 
 .lock-stub-label {
