@@ -1360,6 +1360,39 @@
   chat.addEventListener("pointerup", endDrag);
   chat.addEventListener("pointercancel", endDrag);
 
+  /* ------------------------------------------------------------ fireworks */
+
+  // One full pass of the SVG show (5.639s). Repeat triggers restart it.
+  const FIREWORK_RE = /\bfireworks?\b/i;
+  const FIREWORK_MS = 5700;
+  let fireworkNode = null;
+  let fireworkTimer = 0;
+
+  function stopFireworks() {
+    if (fireworkTimer) {
+      clearTimeout(fireworkTimer);
+      fireworkTimer = 0;
+    }
+    if (fireworkNode && fireworkNode.parentNode) fireworkNode.parentNode.removeChild(fireworkNode);
+    fireworkNode = null;
+  }
+
+  function playFireworks() {
+    stopFireworks();
+    if (calm && calm.matches) return;
+    const layer = document.createElement("div");
+    layer.className = "fx-fireworks";
+    layer.setAttribute("aria-hidden", "true");
+    const art = document.createElement("img");
+    art.src = "/static/fireworks.svg?v=20";
+    art.alt = "";
+    art.draggable = false;
+    layer.appendChild(art);
+    document.body.appendChild(layer);
+    fireworkNode = layer;
+    fireworkTimer = setTimeout(stopFireworks, FIREWORK_MS);
+  }
+
   /* ------------------------------------------------------------ send */
 
   // reuseTurn is set only by a retry: the question and its history entry already exist.
@@ -1377,6 +1410,7 @@
       record({ role: "user", text: message });
       input.value = "";
       resize();
+      if (FIREWORK_RE.test(message)) playFireworks();
     }
     const typing = addTyping();
 

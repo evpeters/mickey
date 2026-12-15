@@ -2397,6 +2397,27 @@ body.lock-body { overflow: auto; }
   color: var(--muted);
 }
 
+/* Fireworks: one pass of the SVG layer over the page. Taps pass through. */
+.fx-fireworks {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  pointer-events: none;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fx-fireworks img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
 /* ---------------------------------------------------------------- responsive */
 
 @media (max-width: 560px) {
