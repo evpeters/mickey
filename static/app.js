@@ -1362,16 +1362,21 @@
 
   /* ------------------------------------------------------------ fireworks */
 
-  // One full pass of the SVG show (5.639s). Repeat triggers restart it.
+  // One full pass of the SVG show (1.667s). Repeat triggers restart it.
   const FIREWORK_RE = /\bfireworks?\b/i;
-  const FIREWORK_MS = 5700;
+  const FIREWORK_MS = 1700;
   let fireworkNode = null;
   let fireworkTimer = 0;
+  let fireworkLoadTimer = 0;
 
   function stopFireworks() {
     if (fireworkTimer) {
       clearTimeout(fireworkTimer);
       fireworkTimer = 0;
+    }
+    if (fireworkLoadTimer) {
+      clearTimeout(fireworkLoadTimer);
+      fireworkLoadTimer = 0;
     }
     if (fireworkNode && fireworkNode.parentNode) fireworkNode.parentNode.removeChild(fireworkNode);
     fireworkNode = null;
@@ -1384,13 +1389,29 @@
     layer.className = "fx-fireworks";
     layer.setAttribute("aria-hidden", "true");
     const art = document.createElement("img");
-    art.src = "/static/fireworks.svg?v=20";
     art.alt = "";
     art.draggable = false;
+    // Start the clock when the file is ready, so a slow load never cuts the show.
+    art.addEventListener("load", function () {
+      if (fireworkNode !== layer) return;
+      if (fireworkLoadTimer) {
+        clearTimeout(fireworkLoadTimer);
+        fireworkLoadTimer = 0;
+      }
+      requestAnimationFrame(function () {
+        if (fireworkNode !== layer) return;
+        fireworkTimer = setTimeout(stopFireworks, FIREWORK_MS);
+      });
+    });
+    art.addEventListener("error", function () {
+      if (fireworkNode === layer) stopFireworks();
+    });
     layer.appendChild(art);
     document.body.appendChild(layer);
     fireworkNode = layer;
-    fireworkTimer = setTimeout(stopFireworks, FIREWORK_MS);
+    art.src = "/static/fireworks.svg?v=23";
+    // A broken or missing file must never leave the overlay up.
+    fireworkLoadTimer = setTimeout(stopFireworks, 5000);
   }
 
   /* ------------------------------------------------------------ send */
