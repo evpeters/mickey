@@ -1360,6 +1360,160 @@
   chat.addEventListener("pointerup", endDrag);
   chat.addEventListener("pointercancel", endDrag);
 
+  /* ------------------------------------------------------------ fireworks */
+
+  const FIREWORK_RE = /fireworks?/i;
+  const FIREWORK_MS = 2800;
+  const FIREWORK_LIFE = 1.32;
+  const FIREWORK_COLORS = {
+    gold: "#D99A16",
+    red: "#D62F3F",
+    blue: "#3B7BE8",
+  };
+  let fireworkStop = null;
+
+  function playFireworks() {
+    if (calm && calm.matches) return;
+    if (fireworkStop) fireworkStop();
+
+    const canvas = document.createElement("canvas");
+    canvas.className = "fx-fireworks";
+    canvas.setAttribute("aria-hidden", "true");
+    document.body.appendChild(canvas);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      canvas.remove();
+      return;
+    }
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let w = 0;
+    let h = 0;
+    function size() {
+      w = window.innerWidth;
+      h = window.innerHeight;
+      canvas.width = Math.max(1, Math.round(w * dpr));
+      canvas.height = Math.max(1, Math.round(h * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    size();
+    window.addEventListener("resize", size);
+
+    const scale = Math.max(0.8, Math.min(1.35, Math.min(w, h) / 640));
+    const specs = [
+      { at: 430, x: 0.5, y: 0.31, radius: 91.2, rays: 30, color: FIREWORK_COLORS.gold, spin: 0.06 },
+      { at: 900, x: 0.17, y: 0.35, radius: 74.4, rays: 24, color: FIREWORK_COLORS.red, spin: -0.07 },
+      { at: 1350, x: 0.83, y: 0.34, radius: 74.4, rays: 24, color: FIREWORK_COLORS.blue, spin: 0.07 },
+    ];
+    const rockets = specs.map(function (s) {
+      const R = s.radius * scale;
+      const drift = (Math.random() - 0.5) * 0.12;
+      const rays = [];
+      for (let i = 0; i < s.rays; i++) {
+        const tier = i % 3;
+        const len = R * (tier === 0 ? 0.88 + Math.random() * 0.12 : tier === 1 ? 0.66 + Math.random() * 0.1 : 0.44 + Math.random() * 0.1);
+        const hw = R * (tier === 0 ? 0.046 + Math.random() * 0.012 : tier === 1 ? 0.039 + Math.random() * 0.01 : 0.032 + Math.random() * 0.008);
+        rays.push({
+          angle: drift + (Math.PI * 2 * i) / s.rays + (Math.random() - 0.5) * 0.05,
+          len: len,
+          hw: hw,
+        });
+      }
+      return {
+        at: s.at,
+        cx: s.x * w,
+        cy: s.y * h,
+        R: R,
+        color: s.color,
+        rays: rays,
+        spin: s.spin,
+      };
+    });
+    let frame = null;
+    let start = 0;
+    let stopped = false;
+
+    function cleanup() {
+      if (stopped) return;
+      stopped = true;
+      if (frame) cancelAnimationFrame(frame);
+      frame = null;
+      window.removeEventListener("resize", size);
+      canvas.remove();
+      if (fireworkStop === cleanup) fireworkStop = null;
+    }
+    fireworkStop = cleanup;
+
+    function teardrop(cx, cy, angle, inner, outer, hw) {
+      if (outer <= inner + hw) return;
+      const dx = Math.cos(angle);
+      const dy = Math.sin(angle);
+      const px = -dy;
+      const py = dx;
+      const bx = cx + dx * (outer - hw);
+      const by = cy + dy * (outer - hw);
+      const ix = cx + dx * inner;
+      const iy = cy + dy * inner;
+      const lx = bx + px * hw;
+      const ly = by + py * hw;
+      const rx = bx - px * hw;
+      const ry = by - py * hw;
+      const cdist = inner + (outer - hw - inner) * 0.58;
+      const spread = hw * 0.28;
+      const clx = cx + dx * cdist + px * spread;
+      const cly = cy + dy * cdist + py * spread;
+      const crx = cx + dx * cdist - px * spread;
+      const cry = cy + dy * cdist - py * spread;
+      ctx.beginPath();
+      ctx.moveTo(ix, iy);
+      ctx.quadraticCurveTo(clx, cly, lx, ly);
+      ctx.arc(bx, by, hw, angle + Math.PI / 2, angle - Math.PI / 2, true);
+      ctx.quadraticCurveTo(crx, cry, ix, iy);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    function draw(now) {
+      if (!start) start = now;
+      const elapsed = now - start;
+      if (elapsed > FIREWORK_MS) {
+        cleanup();
+        return;
+      }
+
+      ctx.clearRect(0, 0, w, h);
+
+      for (let i = 0; i < rockets.length; i++) {
+        const r = rockets[i];
+        const local = elapsed - r.at;
+        if (local < 0) continue;
+        const age = local / 1000;
+        if (age >= FIREWORK_LIFE) continue;
+
+        const bloomT = Math.min(1, age / 0.38);
+        const bloom = 1 - Math.pow(1 - bloomT, 3);
+        const fadeT = Math.min(1, Math.max(0, (age - 0.82) / 0.5));
+        const alpha = 1 - fadeT * fadeT * (3 - 2 * fadeT);
+        if (alpha <= 0.002) continue;
+
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = r.color;
+        const inner = r.R * 0.105 * (0.6 + 0.4 * bloom);
+        const lifeP = Math.min(1, age / FIREWORK_LIFE);
+        const grow = 1 + 0.05 * lifeP;
+        const spin = r.spin * lifeP;
+        for (let j = 0; j < r.rays.length; j++) {
+          const ray = r.rays[j];
+          const reach = inner + (ray.len * grow - inner) * bloom;
+          teardrop(r.cx, r.cy, ray.angle + spin, inner, reach, ray.hw * (0.5 + 0.5 * bloom));
+        }
+      }
+      ctx.globalAlpha = 1;
+      frame = requestAnimationFrame(draw);
+    }
+    frame = requestAnimationFrame(draw);
+  }
+
   /* ------------------------------------------------------------ send */
 
   // reuseTurn is set only by a retry: the question and its history entry already exist.
@@ -1377,6 +1531,7 @@
       record({ role: "user", text: message });
       input.value = "";
       resize();
+      if (FIREWORK_RE.test(message)) playFireworks();
     }
     const typing = addTyping();
 
