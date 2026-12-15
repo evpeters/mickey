@@ -3,35 +3,52 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#fffaf6">
+<meta name="theme-color" content="#fbf4e6">
 <meta name="robots" content="noindex">
 <script src="/static/theme.js"></script>
 <title>Mickey — locked</title>
 <link rel="preload" href="/static/fonts/waltograph.ttf" as="font" type="font/ttf" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Grandstander:wght@600;700;800&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Grandstander:wght@600;700;800&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/app.css">
-<style>
-  body { overflow: auto; }
-</style>
 </head>
-<body>
+<body class="lock-body">
 <main class="lock">
-  <div class="lock-mark" aria-hidden="true">
-    <svg viewBox="0 0 64 64">
-      <circle cx="32" cy="39" r="14" fill="currentColor"/>
-      <circle cx="14" cy="21" r="8.5" fill="currentColor"/>
-      <circle cx="50" cy="21" r="8.5" fill="currentColor"/>
-    </svg>
+  <div class="lock-inner">
+    <header class="lock-brand">
+      <div class="lock-wordmark" aria-hidden="true">Mickey</div>
+      <div class="lock-tagline">Walt Disney World</div>
+    </header>
+
+    <section class="lock-ticket" aria-label="Enter password">
+      <div class="lock-main">
+        <h1 class="lock-title">Welcome, <em>pal!</em></h1>
+        <p class="lock-copy">Type the password to open your live park guide.</p>
+        <form id="unlockForm" novalidate>
+          <label class="lock-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>
+            <input id="code" name="code" type="password" placeholder="Password"
+                   aria-label="Password" autocomplete="current-password"
+                   autocapitalize="none" autocorrect="off" spellcheck="false"
+                   enterkeyhint="go" autofocus>
+          </label>
+          <button id="go" type="submit">Unlock</button>
+        </form>
+        <p class="lock-error" id="err" role="alert" hidden></p>
+        <p class="lock-note">This phone stays unlocked for a year.</p>
+      </div>
+      <div class="lock-stub" aria-hidden="true">
+        <span class="lock-stub-label">All four parks · live waits</span>
+        <span class="lock-tags">
+          <i class="mtag mk">MK</i>
+          <i class="mtag ep">EP</i>
+          <i class="mtag hs">HS</i>
+          <i class="mtag ak">AK</i>
+        </span>
+      </div>
+    </section>
   </div>
-  <h1 class="lock-title">Mickey</h1>
-  <form id="unlockForm" novalidate>
-    <input id="code" name="code" type="password" placeholder="Password"
-           aria-label="Password" autocomplete="current-password"
-           autocapitalize="none" autocorrect="off" spellcheck="false"
-           enterkeyhint="go" autofocus>
-    <button id="go" type="submit">Unlock</button>
-  </form>
-  <p class="lock-error" id="err" role="alert" hidden></p>
   <p class="lock-fine">Live data from ThemeParks.wiki. Unofficial helper.</p>
 </main>
 <script>

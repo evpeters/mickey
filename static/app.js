@@ -80,13 +80,19 @@
   function setPhrase(animate) {
     const span = introTitle.querySelector("span");
     if (!span) return;
+    function paint() {
+      const text = PHRASES[phraseIndex];
+      span.textContent = text;
+      // Long greetings shrink so they stay on one line.
+      introTitle.classList.toggle("is-long", text.length > 13);
+    }
     if (!animate) {
-      span.textContent = PHRASES[phraseIndex];
+      paint();
       return;
     }
     span.classList.add("swap");
     setTimeout(function () {
-      span.textContent = PHRASES[phraseIndex];
+      paint();
       span.classList.remove("swap");
     }, 180);
   }
@@ -183,29 +189,70 @@
     dataStatus.querySelector(".ds-text").textContent = ageText(data);
   }
 
+  // Park pictograms and tag letters used on tickets, hero cards and ticker chips.
+  const PARK_VISUALS = {
+    mk: {
+      cls: "mk",
+      tag: "MK",
+      icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><path d="M5 24V13h3V9l2 2 2-5 2 5 2-2v4h3v3h4v8H5Z"/><path d="M12 24v-5h4v5"/></svg>',
+    },
+    ep: {
+      cls: "ep",
+      tag: "EP",
+      icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="8.5"/><path d="M5.5 14h17M8 9.4c3 2.2 9 2.2 12 0M8 18.6c3-2.2 9-2.2 12 0"/></svg>',
+    },
+    hs: {
+      cls: "hs",
+      tag: "HS",
+      icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><path d="M9.5 24V9h4l.5-4 1 4h3.5v15M7 24h14M12 13h4M12 17h4"/></svg>',
+    },
+    ak: {
+      cls: "ak",
+      tag: "AK",
+      icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><path d="M14 23V12M14 17c-4.5 0-7-2.5-7-6 3.5 0 6 1.5 7 6Zm0 0c4.5 0 7-2.5 7-6-3.5 0-6 1.5-7 6Zm0-5c-2.2-1-3.2-3.2-2.2-5.4 2.4 1 3.4 3.2 2.2 5.4Z"/></svg>',
+    },
+  };
+
+  function parkKey(value) {
+    const s = String(value || "").trim().toLowerCase();
+    if (!s) return "";
+    if (s === "mk" || s === "magic kingdom") return "mk";
+    if (s === "ep" || s === "epcot") return "ep";
+    if (s === "hs" || s === "hollywood studios") return "hs";
+    if (s === "ak" || s === "animal kingdom") return "ak";
+    return "";
+  }
+
+  function parkVisual(value) {
+    return PARK_VISUALS[parkKey(value)] || null;
+  }
+
+  // Only a sub line that is exactly a park name gets a park tag.
+  function exactParkVisual(value) {
+    return parkVisual(value);
+  }
+
   function parkCard(p) {
+    const visual = parkVisual(p.key || p.name);
+    const cls = visual ? visual.cls : "plain";
     const median = p.median == null ? "—" : String(p.median);
-    const meta = [];
-    if (p.median != null) meta.push(p.open_count + " riding");
-    else meta.push("No waits posted");
-    if (p.down) meta.push(p.down + " down");
+    let meta = esc(parkState(p));
+    if (p.down) meta += " · <b>" + esc(p.down) + " down</b>";
+    else if (p.open_count > 0) meta += " · " + esc(p.open_count) + " riding";
+    else meta += " · no waits";
     return (
-      '<button class="park-card' + (p.state === "closed" ? " is-closed" : "") + '" type="button" data-ask="' +
+      '<button class="park-card ' + cls + (p.median == null ? " is-closed" : "") + '" type="button" data-ask="' +
         esc("How busy is " + p.name + "?") + '">' +
-        '<span class="pc-head">' +
-          '<span class="pc-dot" style="background:' + esc(p.tone || "#ffc72c") + '"></span>' +
-          '<span class="pc-titles">' +
-            '<span class="pc-name">' + esc(p.short || p.name) + "</span>" +
-            '<span class="pc-state">' + esc(parkState(p)) + "</span>" +
+        '<span class="t-main">' +
+          (visual ? '<span class="pict">' + visual.icon + "</span>" : "") +
+          '<span class="t-text">' +
+            '<span class="t-name">' + esc(p.name) + "</span>" +
+            '<span class="t-meta">' + meta + "</span>" +
           "</span>" +
         "</span>" +
-        '<span class="pc-line">' +
-          '<b class="pc-wait">' + esc(median) + "</b>" +
-          (p.median != null ? '<span class="pc-unit">min median</span>' : "") +
-          (meta.length
-            ? '<span class="pc-meta' + (p.down ? " is-down" : "") + '">' + esc(meta.join(" · ")) + "</span>"
-            : "") +
-        "</span>" +
+        '<span class="t-stub"><b>' + esc(median) + "</b><span>" +
+          (p.median != null ? "min<br>median" : "no<br>waits") +
+        "</span></span>" +
       "</button>"
     );
   }
@@ -220,9 +267,10 @@
 
   const ticker = document.getElementById("ticker");
 
-  function tickTone(wait) {
-    if (wait >= 60) return "hot";
-    if (wait >= 35) return "high";
+  // Same thresholds as the answers: <20 low, 20-44 mid, 45-79 high, 80+ hot.
+  function waitTone(wait) {
+    if (wait >= 80) return "hot";
+    if (wait >= 45) return "high";
     if (wait >= 20) return "mid";
     return "low";
   }
@@ -237,12 +285,14 @@
   function tickChip(ride) {
     const wait = Number(ride.wait) || 0;
     const name = String(ride.name || "");
+    const visual = parkVisual(ride.park);
     return (
-      '<button class="tick ' + tickTone(wait) + '" type="button" tabindex="-1" data-ride="' +
+      '<button class="tick ' + waitTone(wait) + '" type="button" tabindex="-1" data-ride="' +
         esc(ride.id) + '" data-ask="' +
         esc("How long is the wait for " + name + "?") + '">' +
+        (visual ? '<span class="tick-tag ' + visual.cls + '">' + visual.tag + "</span>" : "") +
         '<span class="tick-name">' + esc(tickName(name)) + "</span>" +
-        '<b class="tick-wait">' + esc(wait) + "<i>min</i></b>" +
+        '<b class="tick-wait">' + esc(wait) + "<small>min</small></b>" +
       "</button>"
     );
   }
@@ -263,7 +313,7 @@
       if (!ride || !value) return;
       const wait = Number(ride.wait) || 0;
       if (value.firstChild) value.firstChild.nodeValue = String(wait);
-      chip.className = "tick " + tickTone(wait);
+      chip.className = "tick " + waitTone(wait);
     });
   }
 
@@ -476,11 +526,12 @@
 
   function favChip(r) {
     const noWait = r.wait == null;
+    const tone = noWait ? "muted" : waitTone(Number(r.wait) || 0);
     return (
       '<span class="fav-chip' + (noWait ? " is-down" : "") + '">' +
         '<button class="fav-open" type="button" data-ask="' + esc("How long is the wait for " + r.name + "?") + '">' +
           '<span class="fav-name">' + esc(shortRide(r.name)) + "</span>" +
-          '<b class="fav-wait">' + (noWait ? "—" : esc(r.wait)) + "</b>" +
+          '<b class="fav-wait val ' + tone + '">' + (noWait ? "—" : esc(r.wait)) + "</b>" +
           (noWait ? "" : "<i>min</i>") +
         "</button>" +
         '<button class="fav-x" type="button" data-unfav="' + esc(r.id) + '" aria-label="Remove ' + esc(r.name) + '">×</button>' +
@@ -614,22 +665,61 @@
   /* ------------------------------------------------------------ blocks */
 
   function hero(b) {
-    const side = (b.side || []).map(function (s) {
-      return '<div class="stat"><span>' + esc(s.label) + "</span><b>" + esc(s.value) + "</b></div>";
-    }).join("");
-    const unit = b.unit ? '<span class="unit">' + esc(b.unit) + "</span>" : "";
+    const label = b.label || "";
+    const isPark = label === "Median standby wait";
+    const isRide = label === "Standby wait" || label === "No standby wait";
+    const isWord = !isPark && !isRide;
+    // Park tickets take the park colour. Park heroes name the park in the eyebrow,
+    // ride heroes in the park line; restaurant cards stay plain.
+    const visual = isPark ? parkVisual(b.eyebrow) : isRide ? parkVisual(b.park) : null;
+    const cls = visual ? visual.cls : "plain";
+
+    let title, kicker, meta, stubLabel;
+    if (isPark) {
+      title = b.eyebrow || "";
+      kicker = "Median wait";
+      meta = b.park || "";
+      stubLabel = b.unit === "min" ? "min<br>median" : "no<br>waits";
+    } else if (isRide) {
+      title = b.eyebrow || "";
+      kicker = label;
+      meta = [b.park, b.meta].filter(Boolean).join(" · ");
+      stubLabel = b.unit === "min" ? "min<br>wait" : "wait<br>now";
+    } else {
+      title = label;
+      kicker = b.eyebrow || "";
+      meta = [b.park, b.meta].filter(Boolean).join(" · ");
+      stubLabel = "right<br>now";
+    }
+
     const badge = b.badge
       ? '<span class="badge ' + esc(b.badge.tone || "muted") + '">' + esc(b.badge.text) + "</span>"
       : "";
-    const label = esc(b.label || "") + (b.park ? ' · <b>' + esc(b.park) + "</b>" : "");
+    const value = b.value == null || b.value === "" ? "—" : String(b.value);
+    const stub =
+      '<div class="h-stub"><b' + (isWord || value.length > 4 ? ' class="is-word"' : "") + ">" + esc(value) + "</b>" +
+      "<span>" + stubLabel + "</span></div>";
+    const side = (b.side || []).map(function (s) {
+      return '<div class="stat"><span>' + esc(s.label) + "</span><b>" + esc(s.value) + "</b></div>";
+    }).join("");
+    const stats = side
+      ? '<div class="stats' + ((b.side || []).length === 4 ? " four" : "") + '">' + side + "</div>"
+      : "";
+    const aria = esc([title, kicker].filter(Boolean).join(" — "));
+
     return (
-      '<section class="card hero">' +
-        '<div class="hero-top"><div class="eyebrow">' + esc(b.eyebrow || "") + "</div>" + badge + "</div>" +
-        '<div class="hero-value">' + esc(b.value) + unit + "</div>" +
-        '<div class="hero-label">' + label + "</div>" +
-        (b.meta ? '<div class="hero-meta">' + esc(b.meta) + "</div>" : "") +
-        (side ? '<div class="hero-side">' + side + "</div>" : "") +
-      "</section>"
+      '<section class="hero ' + cls + '" aria-label="' + aria + '">' +
+        '<div class="h-main">' +
+          (visual ? '<span class="pict">' + visual.icon + "</span>" : "") +
+          '<div class="h-text">' +
+            '<div class="h-top"><span class="h-eyebrow">' + esc(kicker) + "</span>" + badge + "</div>" +
+            "<h3>" + esc(title) + "</h3>" +
+            (meta ? "<p>" + esc(meta) + "</p>" : "") +
+          "</div>" +
+        "</div>" +
+        stub +
+      "</section>" +
+      stats
     );
   }
 
@@ -639,16 +729,29 @@
     const body = rows.map(function (r) {
       const numeric = Number(r.value) || 0;
       const pct = numeric > 0 ? Math.max(3, (numeric / max) * 100) : 0;
+      const tone = r.tone || waitTone(numeric);
       return (
         '<div class="bar-row' + (r.highlight ? " is-top" : "") + '">' +
           '<div class="bar-head"><span class="bar-label">' + esc(r.label) + "</span>" +
-          '<span class="bar-value">' + esc(r.display || (r.value + " min")) + "</span></div>" +
-          '<div class="track"><span class="fill ' + esc(r.tone || "") + '" style="width:' + pct.toFixed(1) + '%"></span></div>' +
-          (r.sub ? '<div class="bar-sub">' + esc(r.sub) + "</div>" : "") +
+          '<span class="bar-value val ' + esc(tone) + '">' + esc(r.display || (r.value + " min")) + "</span></div>" +
+          '<div class="track"><i class="fill ' + esc(tone) + '" style="width:' + pct.toFixed(1) + '%"></i></div>' +
+          (r.sub && r.sub !== "Open" ? '<div class="bar-sub">' + esc(r.sub) + "</div>" : "") +
         "</div>"
       );
     }).join("");
-    return '<section class="card"><h4>' + esc(b.title || "") + '</h4><div class="bars">' + body + "</div></section>";
+    return (
+      '<section class="card tcard bars-card"><h4>' + esc(b.title || "") + '</h4>' +
+        '<div class="bars">' + body + "</div></section>"
+    );
+  }
+
+  // "3 PM" or "3:30 PM" to hours on a 24-hour clock.
+  function hourOf(label) {
+    const m = /^\s*(\d{1,2})(?::\d{2})?\s*(AM|PM)/i.exec(String(label || ""));
+    if (!m) return null;
+    let h = Number(m[1]) % 12;
+    if (m[2].toUpperCase() === "PM") h += 12;
+    return h;
   }
 
   function timeline(b) {
@@ -656,53 +759,98 @@
     if (!points.length) return "";
     const max = Math.max.apply(null, [1].concat(points.map(function (p) { return Number(p.value) || 0; })));
     const values = points.map(function (p) { return Number(p.value) || 0; });
-    const min = Math.min.apply(null, values);
-    const bestIdx = values.indexOf(min);
+    const fallbackIdx = values.indexOf(Math.min.apply(null, values));
+    // The best window is a two-hour stretch like "3 PM–5 PM": light up its hours.
+    const window = (function () {
+      const parts = String(b.best || "").split(/[–—-]/);
+      if (parts.length < 2) return null;
+      const start = hourOf(parts[0]);
+      const end = hourOf(parts[1]);
+      if (start == null || end == null) return null;
+      let span = (end - start + 24) % 24;
+      if (!span) span = 2;
+      return { start: start, span: span };
+    })();
+    const marked = points.map(function (p) {
+      if (!window) return false;
+      const h = hourOf(p.label);
+      return h != null && (h - window.start + 24) % 24 < window.span;
+    });
+    const anyMarked = marked.indexOf(true) !== -1;
     const cols = points.map(function (p, i) {
-      const h = Math.max(6, ((Number(p.value) || 0) / max) * 100);
+      const numeric = Number(p.value) || 0;
+      const h = Math.max(6, (numeric / max) * 100);
       const showLabel = i % 2 === 0 || i === points.length - 1;
+      const tone = waitTone(numeric);
+      const isBest = anyMarked ? marked[i] : i === fallbackIdx;
       return (
-        '<div class="tl-col' + (i === bestIdx ? " is-best" : "") + '">' +
-          '<div class="tl-bar" style="height:' + h.toFixed(1) + '%" title="' + esc(p.label + " · " + p.value + " min") + '"></div>' +
-          (showLabel ? '<span class="tl-x">' + esc(p.label) + "</span>" : "") +
+        '<div class="tl-col ' + tone + (isBest ? " is-best" : "") + '">' +
+          '<div class="tl-plot"><span class="tl-bar" style="height:' + h.toFixed(1) + '%" title="' +
+            esc(p.label + " · " + p.value + " min") + '"></span></div>' +
+          '<span class="tl-x">' + (showLabel ? esc(p.label) : "&nbsp;") + "</span>" +
         "</div>"
       );
     }).join("");
-    const best = b.best
-      ? '<div class="tl-best"><span>Best window' + (b.isNow ? " · now" : "") + "</span><b>" +
-        esc(b.best) + (b.bestValue != null ? " · about " + esc(b.bestValue) + " min" : "") + "</b></div>"
+    const hasBest = !!b.best;
+    const bestValue = b.bestValue == null || b.bestValue === "" ? null : b.bestValue;
+    const bestTone = bestValue == null ? "muted" : waitTone(Number(bestValue) || 0);
+    const best = hasBest
+      ? '<div class="best-stub"><div class="bs-l"><span>Best window' + (b.isNow ? " · now" : "") +
+        "</span><b>" + esc(b.best) + '</b></div>' +
+        '<div class="bs-r"><b class="val ' + bestTone + '">' + esc(bestValue == null ? "—" : bestValue) +
+        "</b><span>min</span></div></div>"
       : "";
     return (
-      '<section class="card"><h4>' + esc(b.title || "Typical wait by hour") + "</h4>" +
+      '<section class="card tcard timeline-card' + (hasBest ? " has-stub" : "") + '"><h4>' +
+        esc(b.title || "Typical wait by hour") + "</h4>" +
         '<div class="timeline">' + cols + "</div>" + best +
-        (b.caption ? '<p class="caption">' + esc(b.caption) + "</p>" : "") +
-      "</section>"
+      "</section>" +
+      (b.caption ? '<p class="caption">' + esc(b.caption) + "</p>" : "")
     );
   }
 
   function ranks(b) {
     const rows = (b.rows || []).map(function (r, i) {
+      const text = String(r.value == null ? "" : r.value);
+      const found = /(\d+)/.exec(text);
+      const tone = r.tone || (found && /min/i.test(text) ? waitTone(Number(found[1])) : "muted");
       return (
         "<li>" +
           '<span class="rank-n">' + (i + 1) + "</span>" +
-          "<div><div class=\"rank-label\">" + esc(r.label) + "</div>" +
+          '<div class="rank-body"><div class="rank-label">' + esc(r.label) + "</div>" +
           (r.sub ? '<div class="rank-sub">' + esc(r.sub) + "</div>" : "") + "</div>" +
-          '<span class="rank-value">' + esc(r.value) + "</span>" +
+          '<span class="rank-value val ' + esc(tone) + '">' + esc(r.value) + "</span>" +
         "</li>"
       );
     }).join("");
-    return '<section class="card"><h4>' + esc(b.title || "") + '</h4><ol class="ranks">' + rows + "</ol></section>";
+    return (
+      '<section class="card tcard ranks-card"><h4>' + esc(b.title || "") + '</h4>' +
+        '<ol class="ranks">' + rows + "</ol></section>"
+    );
   }
 
   function list(b) {
     const rows = (b.rows || []).map(function (r) {
+      let sub = "";
+      if (r.sub) {
+        const tag = exactParkVisual(r.sub);
+        sub = '<div class="list-sub">' +
+          (tag ? '<i class="ptag ' + tag.cls + '">' + tag.tag + "</i>" : "") +
+          esc(r.sub) + "</div>";
+      }
+      let value;
+      if (r.value === "Down") value = '<span class="pill down">Down</span>';
+      else if (r.value === "Closed") value = '<span class="pill closed">Closed</span>';
+      else value = '<span class="list-value">' + esc(r.value) + "</span>";
       return (
         '<div class="list-row"><div class="list-body"><div class="list-label">' + esc(r.label) + "</div>" +
-          (r.sub ? '<div class="list-sub">' + esc(r.sub) + "</div>" : "") + "</div>" +
-        '<span class="list-value">' + esc(r.value) + "</span></div>"
+          sub + "</div>" + value + "</div>"
       );
     }).join("");
-    return '<section class="card"><h4>' + esc(b.title || "") + '</h4><div class="list">' + rows + "</div></section>";
+    return (
+      '<section class="card tcard list-card"><h4>' + esc(b.title || "") + '</h4>' +
+        '<div class="list">' + rows + "</div></section>"
+    );
   }
 
   function renderBlock(b) {
@@ -955,7 +1103,7 @@
     chat.style.opacity = String(Math.max(0.3, 1 - drag.dx / 360));
   });
 
-  // The same slide and clear, used by the swipe and by the mark in the corner.
+  // The same slide and clear, used by the swipe and by the Mickey wordmark.
   function clearChatWithMotion() {
     if (!history.length || state.busy) return;
     chat.style.transition = "transform 0.2s ease, opacity 0.2s ease";
