@@ -212,6 +212,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 
 .rides-btn {
   position: relative;
+  touch-action: manipulation;
 }
 
 .rides-btn[hidden] { display: none; }
@@ -850,7 +851,8 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   gap: 6px;
 }
 
-.rides-edit {
+.rides-edit,
+.rides-clear {
   padding: 6px 12px;
   border-radius: 999px;
   border: 1.5px solid var(--line);
@@ -858,6 +860,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   color: var(--ink);
   font-size: 10.5px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
   -webkit-tap-highlight-color: transparent;
@@ -865,7 +868,9 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 
 .rides-edit:hover { border-color: var(--line-strong); background: var(--hover); }
 .rides-edit[aria-pressed="true"] { color: var(--red); border-color: var(--red); }
-.rides-edit[hidden] { display: none; }
+.rides-clear:hover { color: var(--red); border-color: var(--red); }
+.rides-edit[hidden],
+.rides-clear[hidden] { display: none; }
 
 .rides-close {
   width: 32px;

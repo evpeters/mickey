@@ -505,6 +505,7 @@
   const favListEl = document.getElementById("favList");
   const favSheetCount = document.getElementById("favSheetCount");
   const favEdit = document.getElementById("favEdit");
+  const favClear = document.getElementById("favClear");
   const favClose = document.getElementById("favClose");
   const favAge = document.getElementById("favAge");
   const FAV_KEY = "mickey.favs.v1";
@@ -592,6 +593,7 @@
     favEdit.hidden = !favs.length;
     favEdit.textContent = editingFavs ? "Done" : "Edit";
     favEdit.setAttribute("aria-pressed", String(editingFavs));
+    favClear.hidden = !favs.length || !editingFavs;
     if (favLoading) {
       favListEl.innerHTML = favSkeleton();
       favListEl.setAttribute("aria-busy", "true");
@@ -641,7 +643,7 @@
   }
 
   function openFavSheet() {
-    if (!favLayer || !favs.length) return;
+    if (!favLayer || !favs.length || favOpenState) return;
     clearTimeout(favCloseTimer);
     favReturnFocus = favOpen;
     if (input && document.activeElement === input) input.blur();
@@ -653,9 +655,9 @@
     if (favSheet) favSheet.style.transform = "";
     favScrim.style.opacity = "";
     renderFavSheet();
-    requestAnimationFrame(function () {
-      favLayer.classList.add("is-open");
-    });
+    // Force a style flush so the slide-up starts on the first tap every time.
+    void favLayer.offsetWidth;
+    favLayer.classList.add("is-open");
     loadFavSheet(false);
     try { favClose.focus({ preventScroll: true }); } catch (err) { favClose.focus(); }
   }
@@ -725,6 +727,18 @@
     }
   }
 
+  function clearFavs() {
+    favs = [];
+    favData = {};
+    favStatus = null;
+    favLoading = false;
+    favReq++;
+    editingFavs = false;
+    saveFavs();
+    updateFavTrigger(false);
+    if (favOpenState) closeFavSheet();
+  }
+
   function favButton(reply) {
     const ctx = reply.context || {};
     if (!ctx.ride_id) return "";
@@ -740,13 +754,25 @@
   }
 
   if (favOpen && favLayer) {
+    // Open on pointer up as well as click: iPhone can hold the first tap to
+    // dismiss the keyboard and skip the click event.
+    favOpen.addEventListener("pointerup", function (event) {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      openFavSheet();
+    });
     favOpen.addEventListener("click", openFavSheet);
-    favScrim.addEventListener("click", closeFavSheet);
+    // Close on pointer down, not click: the click from the tap that opened the
+    // sheet must not land on the new backdrop and close it again.
+    favScrim.addEventListener("pointerdown", function (event) {
+      event.preventDefault();
+      closeFavSheet();
+    });
     favClose.addEventListener("click", closeFavSheet);
     favEdit.addEventListener("click", function () {
       editingFavs = !editingFavs;
       renderFavSheet();
     });
+    favClear.addEventListener("click", clearFavs);
 
     let favDrag = null;
     favGrip.addEventListener("pointerdown", function (event) {
