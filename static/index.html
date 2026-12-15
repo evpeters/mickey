@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#fbf4e6">
-<script src="/static/theme.js?v=12"></script>
+<script src="/static/theme.js?v=13"></script>
 <title>Mickey — Walt Disney World, live</title>
 <meta name="description" content="Ask Mickey about live wait times, park hours and the best time to ride at Walt Disney World.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c8102e'/%3E%3Ccircle cx='32' cy='39' r='14' fill='%23fff7e8'/%3E%3Ccircle cx='14' cy='21' r='8.5' fill='%23fff7e8'/%3E%3Ccircle cx='50' cy='21' r='8.5' fill='%23fff7e8'/%3E%3C/svg%3E">
@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Grandstander:wght@600;700;800&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/app.css?v=12">
+<link rel="stylesheet" href="/static/app.css?v=13">
 <!-- Wordmark: Waltograph by Justin Callaghan, free for personal use (CC BY-NC-SA). -->
 </head>
 <body>
@@ -29,6 +29,10 @@
       <div class="tagline">Walt Disney World</div>
     </div>
     <div class="top-actions">
+      <button class="rides-btn" id="favOpen" type="button" aria-label="Your rides" aria-haspopup="dialog" aria-controls="favSheet" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4l2.5 5.1 5.6.8-4.1 4 1 5.6-5 2.7-5-2.7 1-5.6-4.1-4 5.6-.8Z"/></svg>
+        <span class="rides-badge" id="favCount" aria-hidden="true">0</span>
+      </button>
       <button class="refresh" id="refresh" type="button" aria-label="Refresh waits" title="Refresh waits">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4h-4"/></svg>
       </button>
@@ -61,7 +65,6 @@
   </main>
 
   <div class="composer-wrap">
-    <div class="favs" id="favRides" hidden></div>
     <p class="offline-banner" id="offlineBanner" role="status" hidden>No signal. Mickey will retry when you are back.</p>
     <div class="suggest" id="rideSuggest" aria-label="Matching rides" hidden></div>
     <form class="composer" id="composer" autocomplete="off">
@@ -83,6 +86,24 @@
     <span>Chat cleared</span>
     <button class="undo-btn" id="undoClear" type="button">Undo</button>
   </div>
+
+  <div class="rides-layer" id="favSheet" hidden>
+    <div class="rides-scrim" id="favScrim" aria-hidden="true"></div>
+    <section class="rides-sheet" role="dialog" aria-modal="true" aria-labelledby="favSheetTitle">
+      <div class="rides-grip" id="favGrip" aria-hidden="true"><span></span></div>
+      <header class="rides-head">
+        <span class="rides-title" id="favSheetTitle">Your rides <span class="rides-count-pill" id="favSheetCount">0</span></span>
+        <div class="rides-actions">
+          <button class="rides-edit" id="favEdit" type="button" aria-pressed="false">Edit</button>
+          <button class="rides-close" id="favClose" type="button" aria-label="Close your rides">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+      </header>
+      <ul class="rides-list" id="favList"></ul>
+      <div class="rides-foot" id="favAge" hidden></div>
+    </section>
+  </div>
 </div>
 
 <template id="typingTpl">
@@ -94,7 +115,7 @@
   </div>
 </template>
 
-<script src="/static/app.js?v=12" defer></script>
+<script src="/static/app.js?v=13" defer></script>
 <script>
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", function () {

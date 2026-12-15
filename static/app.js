@@ -194,21 +194,25 @@
     mk: {
       cls: "mk",
       tag: "MK",
+      name: "Magic Kingdom",
       icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><path d="M5 24V13h3V9l2 2 2-5 2 5 2-2v4h3v3h4v8H5Z"/><path d="M12 24v-5h4v5"/></svg>',
     },
     ep: {
       cls: "ep",
       tag: "EP",
+      name: "EPCOT",
       icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="8.5"/><path d="M5.5 14h17M8 9.4c3 2.2 9 2.2 12 0M8 18.6c3-2.2 9-2.2 12 0"/></svg>',
     },
     hs: {
       cls: "hs",
       tag: "HS",
+      name: "Hollywood Studios",
       icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><path d="M9.5 24V9h4l.5-4 1 4h3.5v15M7 24h14M12 13h4M12 17h4"/></svg>',
     },
     ak: {
       cls: "ak",
       tag: "AK",
+      name: "Animal Kingdom",
       icon: '<svg viewBox="0 0 28 28" aria-hidden="true"><path d="M14 23V12M14 17c-4.5 0-7-2.5-7-6 3.5 0 6 1.5 7 6Zm0 0c4.5 0 7-2.5 7-6-3.5 0-6 1.5-7 6Zm0-5c-2.2-1-3.2-3.2-2.2-5.4 2.4 1 3.4 3.2 2.2 5.4Z"/></svg>',
     },
   };
@@ -481,21 +485,38 @@
   setInterval(function () {
     if (document.hidden) return;
     if (!intro.hidden) loadParks();
-    loadFavStrip();
+    if (favOpenState) loadFavSheet(false, true);
   }, 60000);
 
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) return;
     if (!intro.hidden) loadParks();
-    loadFavStrip();
+    if (favOpenState) loadFavSheet(false, true);
   });
 
-  /* ------------------------------------------------------------ favourite rides */
+  /* ------------------------------------------------------------ saved rides */
 
-  const favRides = document.getElementById("favRides");
+  const favOpen = document.getElementById("favOpen");
+  const favCount = document.getElementById("favCount");
+  const favLayer = document.getElementById("favSheet");
+  const favScrim = document.getElementById("favScrim");
+  const favSheet = favLayer ? favLayer.querySelector(".rides-sheet") : null;
+  const favGrip = document.getElementById("favGrip");
+  const favListEl = document.getElementById("favList");
+  const favSheetCount = document.getElementById("favSheetCount");
+  const favEdit = document.getElementById("favEdit");
+  const favClose = document.getElementById("favClose");
+  const favAge = document.getElementById("favAge");
   const FAV_KEY = "mickey.favs.v1";
   let favs = [];
+  let favData = {};
+  let favStatus = null;
+  let favLoading = false;
+  let favReq = 0;
+  let favOpenState = false;
   let editingFavs = false;
+  let favReturnFocus = null;
+  let favCloseTimer = null;
 
   function loadFavs() {
     try {
@@ -516,58 +537,88 @@
     return favs.some(function (f) { return f.id === id; });
   }
 
-  function shortRide(name) {
-    const clean = String(name || "")
-      .replace(/\s*[–-]\s.*$/, "")
-      .replace(/\s+at .*$/i, "")
-      .trim();
-    return clean.length > 26 ? clean.slice(0, 25).trim() + "…" : clean;
+  function updateFavTrigger(pulse) {
+    if (!favOpen) return;
+    const count = favs.length;
+    favOpen.hidden = count === 0;
+    if (favCount) favCount.textContent = String(count);
+    favOpen.setAttribute("aria-label", count ? "Your rides, " + count + " saved" : "Your rides");
+    favOpen.title = count ? "Your rides · " + count : "Your rides";
+    if (pulse && count) {
+      favOpen.classList.remove("is-pulse");
+      void favOpen.offsetWidth;
+      favOpen.classList.add("is-pulse");
+    }
   }
 
-  function favChip(r) {
+  function favRow(r) {
     const noWait = r.wait == null;
     const tone = noWait ? "muted" : waitTone(Number(r.wait) || 0);
+    const visual = parkVisual(r.park);
     return (
-      '<span class="fav-chip' + (noWait ? " is-down" : "") + '">' +
-        '<button class="fav-open" type="button" data-ask="' + esc("How long is the wait for " + r.name + "?") + '">' +
-          '<span class="fav-name">' + esc(shortRide(r.name)) + "</span>" +
-          '<b class="fav-wait val ' + tone + '">' + (noWait ? "—" : esc(r.wait)) + "</b>" +
-          (noWait ? "" : "<i>min</i>") +
+      '<li class="rides-row">' +
+        '<button class="rides-open" type="button" data-ask="' +
+          esc("How long is the wait for " + r.name + "?") + '">' +
+          (visual ? '<span class="tick-tag ' + visual.cls + '" aria-hidden="true">' + visual.tag + "</span>" : "") +
+          '<span class="rides-text">' +
+            '<span class="rides-name">' + esc(r.name) + "</span>" +
+            (visual ? '<span class="rides-park">' + esc(visual.name) + "</span>" : "") +
+          "</span>" +
+          '<span class="rides-wait' + (noWait ? " is-down" : "") + '">' +
+            '<b class="val ' + tone + '">' + (noWait ? "—" : esc(r.wait)) + "</b>" +
+            (noWait ? "" : "<i>min</i>") +
+          "</span>" +
         "</button>" +
-        '<button class="fav-x" type="button" data-unfav="' + esc(r.id) + '" aria-label="Remove ' + esc(r.name) + '">×</button>' +
-      "</span>"
+        '<button class="rides-remove" type="button" data-unfav="' + esc(r.id) +
+          '" aria-label="Remove ' + esc(r.name) + '">×</button>' +
+      "</li>"
     );
   }
 
-  function favHead(count) {
-    return (
-      '<div class="favs-head">' +
-        '<span class="favs-title">Your rides · ' + count + "</span>" +
-        '<button class="favs-edit" type="button" data-fav-edit aria-pressed="' +
-          (editingFavs ? "true" : "false") + '">' + (editingFavs ? "Done" : "Edit") + "</button>" +
-      "</div>"
-    );
+  function favSkeleton() {
+    const row =
+      '<li class="rides-row is-skeleton" aria-hidden="true">' +
+        '<span class="sk sk-tag"></span>' +
+        '<span class="rides-text"><span class="sk sk-name"></span><span class="sk sk-park"></span></span>' +
+        '<span class="sk sk-wait"></span>' +
+      "</li>";
+    return row + row;
   }
 
-  function favTrack(content) {
-    return '<div class="favs-scroll"><div class="favs-track">' + content + "</div></div>";
-  }
-
-  async function loadFavStrip(force) {
-    if (!favRides) return;
-    if (!favs.length) {
-      editingFavs = false;
-      favRides.hidden = true;
-      favRides.innerHTML = "";
+  function renderFavSheet() {
+    if (!favSheet || !favListEl) return;
+    favSheetCount.textContent = String(favs.length);
+    favSheet.classList.toggle("is-editing", editingFavs);
+    favEdit.hidden = !favs.length;
+    favEdit.textContent = editingFavs ? "Done" : "Edit";
+    favEdit.setAttribute("aria-pressed", String(editingFavs));
+    if (favLoading) {
+      favListEl.innerHTML = favSkeleton();
+      favListEl.setAttribute("aria-busy", "true");
+      favAge.hidden = true;
+      favAge.innerHTML = "";
       return;
     }
-    const oldScroll = favRides.querySelector(".favs-scroll");
-    const keepLeft = oldScroll ? oldScroll.scrollLeft : 0;
-    favRides.hidden = false;
-    favRides.innerHTML =
-      favHead(favs.length) + favTrack('<span class="favs-loading">Reading waits…</span>');
-    favRides.classList.toggle("is-editing", editingFavs);
-    let list = [];
+    favListEl.removeAttribute("aria-busy");
+    favListEl.innerHTML = favs.map(function (f) {
+      const ride = favData[f.id] || {};
+      return favRow({ id: f.id, name: f.name, park: f.park, wait: ride.wait });
+    }).join("");
+    if (favStatus) {
+      favAge.innerHTML = ageMarkup(favStatus);
+      favAge.hidden = false;
+    } else {
+      favAge.innerHTML = "";
+      favAge.hidden = true;
+    }
+  }
+
+  async function loadFavSheet(force, quiet) {
+    if (!favs.length) { renderFavSheet(); return; }
+    const req = ++favReq;
+    favLoading = !quiet;
+    if (!quiet) renderFavSheet();
+    let next = {};
     let status = null;
     try {
       const ids = favs.map(function (f) { return f.id; }).join(",");
@@ -576,25 +627,76 @@
       );
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
-      list = data.rides || [];
+      (data.rides || []).forEach(function (ride) { next[ride.id] = ride; });
       status = data.data || null;
     } catch (err) {
-      list = favs.map(function (f) { return { id: f.id, name: f.name, wait: null }; });
+      favs.forEach(function (f) { next[f.id] = { id: f.id, name: f.name, wait: null }; });
       status = { state: "unknown", at: null, label: "No signal. These waits may be old." };
     }
-    favRides.innerHTML = favHead(list.length) + favTrack(list.map(favChip).join("")) + ageMarkup(status);
-    favRides.classList.toggle("is-editing", editingFavs);
-    const nextScroll = favRides.querySelector(".favs-scroll");
-    if (nextScroll && keepLeft) nextScroll.scrollLeft = keepLeft;
+    if (req !== favReq) return;
+    favData = next;
+    favStatus = status;
+    favLoading = false;
+    renderFavSheet();
+  }
+
+  function openFavSheet() {
+    if (!favLayer || !favs.length) return;
+    clearTimeout(favCloseTimer);
+    favReturnFocus = favOpen;
+    if (input && document.activeElement === input) input.blur();
+    editingFavs = false;
+    favOpenState = true;
+    favData = {};
+    favStatus = null;
+    favLayer.hidden = false;
+    if (favSheet) favSheet.style.transform = "";
+    favScrim.style.opacity = "";
+    renderFavSheet();
+    requestAnimationFrame(function () {
+      favLayer.classList.add("is-open");
+    });
+    loadFavSheet(false);
+    try { favClose.focus({ preventScroll: true }); } catch (err) { favClose.focus(); }
+  }
+
+  function closeFavSheet() {
+    if (!favOpenState) return;
+    favOpenState = false;
+    editingFavs = false;
+    favLayer.classList.remove("is-open");
+    if (favSheet) {
+      favSheet.classList.remove("is-dragging");
+      favSheet.style.transform = "";
+    }
+    favScrim.style.opacity = "";
+    clearTimeout(favCloseTimer);
+    favCloseTimer = setTimeout(function () {
+      if (!favOpenState) favLayer.hidden = true;
+    }, 260);
+    const target = favReturnFocus;
+    favReturnFocus = null;
+    if (target && document.body.contains(target) && !target.hidden) {
+      try { target.focus({ preventScroll: true }); } catch (err) { target.focus(); }
+    } else if (!favOpen.hidden) {
+      try { favOpen.focus({ preventScroll: true }); } catch (err) { favOpen.focus(); }
+    }
   }
 
   function toggleFav(id, name, park, button) {
     if (!id) return;
+    let added = false;
     if (isFav(id)) {
       favs = favs.filter(function (f) { return f.id !== id; });
+      delete favData[id];
     } else {
-      if (favs.length >= 5) favs = favs.slice(1);
+      if (favs.length >= 5) {
+        const dropped = favs[0];
+        favs = favs.slice(1);
+        if (dropped) delete favData[dropped.id];
+      }
       favs.push({ id: id, name: name, park: park });
+      added = true;
     }
     saveFavs();
     if (button) {
@@ -602,13 +704,25 @@
       button.textContent = on ? "★ Saved" : "☆ Save ride";
       button.classList.toggle("is-on", on);
     }
-    loadFavStrip();
+    updateFavTrigger(added);
+    if (favOpenState) {
+      if (!favs.length) closeFavSheet();
+      else if (added) loadFavSheet(false, true);
+      else renderFavSheet();
+    }
   }
 
   function removeFav(id) {
     favs = favs.filter(function (f) { return f.id !== id; });
+    delete favData[id];
     saveFavs();
-    loadFavStrip();
+    if (editingFavs && !favs.length) editingFavs = false;
+    updateFavTrigger(false);
+    if (!favs.length) {
+      if (favOpenState) closeFavSheet();
+    } else if (favOpenState) {
+      renderFavSheet();
+    }
   }
 
   function favButton(reply) {
@@ -625,8 +739,66 @@
     );
   }
 
+  if (favOpen && favLayer) {
+    favOpen.addEventListener("click", openFavSheet);
+    favScrim.addEventListener("click", closeFavSheet);
+    favClose.addEventListener("click", closeFavSheet);
+    favEdit.addEventListener("click", function () {
+      editingFavs = !editingFavs;
+      renderFavSheet();
+    });
+
+    let favDrag = null;
+    favGrip.addEventListener("pointerdown", function (event) {
+      if (!favOpenState) return;
+      favDrag = { id: event.pointerId, y: event.clientY, dy: 0 };
+      favSheet.classList.add("is-dragging");
+      try { favGrip.setPointerCapture(event.pointerId); } catch (err) {}
+    });
+    favGrip.addEventListener("pointermove", function (event) {
+      if (!favDrag || event.pointerId !== favDrag.id) return;
+      const dy = Math.max(0, event.clientY - favDrag.y);
+      favDrag.dy = dy;
+      favSheet.style.transform = "translateY(" + dy + "px)";
+      favScrim.style.opacity = String(Math.max(0, 1 - dy / 320));
+    });
+    function endFavDrag(event) {
+      if (!favDrag || (event && event.pointerId !== favDrag.id)) return;
+      const passed = favDrag.dy > 80;
+      favDrag = null;
+      favSheet.classList.remove("is-dragging");
+      favSheet.style.transform = "";
+      favScrim.style.opacity = "";
+      if (passed) closeFavSheet();
+    }
+    favGrip.addEventListener("pointerup", endFavDrag);
+    favGrip.addEventListener("pointercancel", endFavDrag);
+
+    document.addEventListener("keydown", function (event) {
+      if (!favOpenState) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeFavSheet();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const nodes = Array.prototype.slice.call(favSheet.querySelectorAll("button:not([disabled])"))
+        .filter(function (el) { return !el.hidden && el.offsetParent !== null; });
+      if (!nodes.length) return;
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !favSheet.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
+  }
+
   loadFavs();
-  loadFavStrip();
+  updateFavTrigger(false);
 
   const PLACEHOLDER = "Ask about a ride or a park…";
 
@@ -1217,7 +1389,7 @@
         await send(lastUser.text, turns.length ? turns[turns.length - 1] : undefined, true);
       } else {
         await loadParks(true);
-        await loadFavStrip(true);
+        if (favOpenState) await loadFavSheet(true, true);
       }
       // Say what the parks returned: live waits, or the last saved copy.
       toast(lastStatus && lastStatus.state === "live"
@@ -1479,14 +1651,6 @@
       applySuggestion(sugBtn.getAttribute("data-sug"));
       return;
     }
-    const favEdit = event.target.closest("[data-fav-edit]");
-    if (favEdit) {
-      editingFavs = !editingFavs;
-      favRides.classList.toggle("is-editing", editingFavs);
-      favEdit.textContent = editingFavs ? "Done" : "Edit";
-      favEdit.setAttribute("aria-pressed", String(editingFavs));
-      return;
-    }
     const favBtn = event.target.closest("[data-fav]");
     if (favBtn) {
       toggleFav(
@@ -1504,6 +1668,7 @@
     }
     const ask = event.target.closest("[data-ask]");
     if (ask) {
+      if (ask.closest(".rides-layer")) closeFavSheet();
       send(ask.getAttribute("data-ask"));
       return;
     }
