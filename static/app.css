@@ -2159,44 +2159,6 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   animation: rise 0.2s ease both;
 }
 
-/* undo bar */
-.undo-bar {
-  position: fixed;
-  left: 0;
-  right: 0;
-  margin: 0 auto;
-  width: max-content;
-  max-width: calc(100vw - 32px);
-  bottom: calc(100px + env(safe-area-inset-bottom));
-  z-index: 30;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 8px 8px 14px;
-  border-radius: 999px;
-  border: 1.5px solid var(--line);
-  background: var(--card);
-  color: var(--ink);
-  font-size: 12px;
-  white-space: nowrap;
-  box-shadow: var(--shadow-hero);
-  animation: rise 0.18s ease both;
-}
-
-.undo-bar[hidden] { display: none; }
-
-.undo-btn {
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, var(--red-btn-a), var(--red-btn-b));
-  color: var(--on-red);
-  font-size: 11.5px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.undo-btn:hover { filter: brightness(1.06); }
-
 /* ---------------------------------------------------------------- lock / login */
 
 body.lock-body { overflow: auto; }

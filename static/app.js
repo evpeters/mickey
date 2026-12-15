@@ -20,8 +20,6 @@
   const wrap = document.querySelector(".composer-wrap");
   const themeSwitch = document.getElementById("themeSwitch");
   const markClear = document.getElementById("markClear");
-  const undoBar = document.getElementById("undoBar");
-  const undoBtn = document.getElementById("undoClear");
   const offlineBanner = document.getElementById("offlineBanner");
   const rideSuggest = document.getElementById("rideSuggest");
 
@@ -123,7 +121,7 @@
 
   function parkState(p) {
     // Party nights post waits after the day schedule closes, so trust the rides.
-    if (p.median != null && p.open_count > 0) {
+    if (p.average != null && p.open_count > 0) {
       if (p.state === "open") return p.hours ? "Open " + p.hours : "Open now";
       return "Rides are running";
     }
@@ -239,13 +237,13 @@
   function parkCard(p) {
     const visual = parkVisual(p.key || p.name);
     const cls = visual ? visual.cls : "plain";
-    const median = p.median == null ? "—" : String(p.median);
+    const average = p.average == null ? "—" : String(p.average);
     let meta = esc(parkState(p));
     if (p.down) meta += " · <b>" + esc(p.down) + " down</b>";
     else if (p.open_count > 0) meta += " · " + esc(p.open_count) + " riding";
     else meta += " · no waits";
     return (
-      '<button class="park-card ' + cls + (p.median == null ? " is-closed" : "") + '" type="button" data-ask="' +
+      '<button class="park-card ' + cls + (p.average == null ? " is-closed" : "") + '" type="button" data-ask="' +
         esc("How busy is " + p.name + "?") + '">' +
         '<span class="t-main">' +
           (visual ? '<span class="pict">' + visual.icon + "</span>" : "") +
@@ -254,8 +252,8 @@
             '<span class="t-meta">' + meta + "</span>" +
           "</span>" +
         "</span>" +
-        '<span class="t-stub"><b>' + esc(median) + "</b><span>" +
-          (p.median != null ? "min<br>median" : "no<br>waits") +
+        '<span class="t-stub"><b>' + esc(average) + "</b><span>" +
+          (p.average != null ? "min<br>avg" : "no<br>waits") +
         "</span></span>" +
       "</button>"
     );
@@ -1277,29 +1275,10 @@
     });
   }
 
-  /* ------------------------------------------------------------ clear and undo */
-
-  let undoState = null;
-  let undoTimer = null;
-
-  function hideUndo() {
-    clearTimeout(undoTimer);
-    undoTimer = null;
-    undoBar.hidden = true;
-  }
-
-  function showUndo() {
-    clearTimeout(undoTimer);
-    undoBar.hidden = false;
-    undoTimer = setTimeout(function () {
-      undoState = null;
-      undoBar.hidden = true;
-    }, 3000);
-  }
+  /* ------------------------------------------------------------ clear */
 
   function clearChat() {
     clearFailed();
-    undoState = { history: history.slice(), context: Object.assign({}, state.context) };
     history = [];
     state.context = {};
     try { localStorage.removeItem(STORE_KEY); } catch (err) {}
@@ -1310,20 +1289,6 @@
     tickOffset = 0;
     paintTicker();
     loadParks();
-    showUndo();
-  }
-
-  function undoClear() {
-    if (!undoState) return;
-    history = undoState.history;
-    state.context = undoState.context;
-    undoState = null;
-    hideUndo();
-    saveHistory();
-    intro.hidden = history.length > 0;
-    syncHomeScroll();
-    renderHistory(history);
-    scrollDown();
   }
 
   /* ------------------------------------------------------------ swipe right to clear */
@@ -1755,7 +1720,6 @@
     if (!event.target.closest(".composer-wrap")) hideSuggestions();
   });
 
-  undoBtn.addEventListener("click", undoClear);
   markClear.addEventListener("click", clearChatWithMotion);
 
   restoreHistory();
