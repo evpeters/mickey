@@ -246,8 +246,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 
 .refresh:disabled { opacity: 0.4; cursor: default; }
 
-.refresh svg,
-.rides-btn svg {
+.refresh svg {
   width: 16px;
   height: 16px;
   fill: none;
@@ -255,6 +254,15 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.rides-star {
+  display: block;
+  font-family: var(--sans);
+  font-size: 19px;
+  font-weight: 400;
+  line-height: 1;
+  color: var(--ink);
 }
 
 .refresh.is-spinning svg { animation: spin 0.9s linear infinite; }

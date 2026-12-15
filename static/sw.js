@@ -1,12 +1,12 @@
 /* Mickey service worker: keeps the page shell for offline use.
    Park data (/api/...) is never cached here, so waits never look live when old. */
 
-const VERSION = "mickey-v14";
+const VERSION = "mickey-v15";
 const SHELL = [
   "/",
-  "/static/app.css?v=14",
-  "/static/app.js?v=14",
-  "/static/theme.js?v=14",
+  "/static/app.css?v=15",
+  "/static/app.js?v=15",
+  "/static/theme.js?v=15",
   "/static/fonts/waltograph.ttf",
   "/static/icons/icon-180.png",
   "/static/icons/icon-192.png",
