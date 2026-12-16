@@ -130,6 +130,22 @@ NICKNAMES = {
     "indiana": "indiana jones epic stunt spectacular",
 }
 
+# Nighttime fireworks shows. Keep this list in step with FIREWORK_RE in
+# static/app.js: a show that plays the animation should also get show times.
+NIGHT_SHOWS = [
+    ("happily ever after", "mk", "Happily Ever After"),
+    ("fantasmic", "hs", "Fantasmic!"),
+    ("luminous", "epcot", "Luminous The Symphony of Us"),
+    ("epcot forever", "epcot", "Epcot Forever"),
+    ("illuminations", "epcot", "IllumiNations: Reflections of Earth"),
+    ("harmonious", "epcot", "Harmonious"),
+    ("disney enchantment", "mk", "Disney Enchantment"),
+    ("galactic spectacular", "hs", "Star Wars: A Galactic Spectacular"),
+    ("spooky spectacular", "mk", "Disney's Not-So-Spooky Spectacular"),
+    ("jingle bell jingle bam", "hs", "Jingle Bell, Jingle BAM!"),
+    ("wishes", "mk", "Wishes"),
+]
+
 PARK_WORDS = {
     "mk": ["magic kingdom", "magic kingdom park", "mk", "the kingdom"],
     "epcot": ["epcot", "epc", "world showcase", "world celebration"],
@@ -231,6 +247,44 @@ def expand(text: str) -> str:
     low = topic_key(text)
     extra = [target for phrase, target in NICKNAMES.items() if phrase in low]
     return (low + " " + " ".join(extra)).strip()
+
+
+def night_show(text: str) -> dict | None:
+    """The first named Walt Disney World night show in the text, if any."""
+    low = name_key(text)
+    best = None
+    for phrase, park, name in NIGHT_SHOWS:
+        match = re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", low)
+        if match and (best is None or match.start() < best["pos"]):
+            best = {"pos": match.start(), "phrase": phrase, "park": park, "name": name}
+    return best
+
+
+def is_fireworks_show(name: str) -> bool:
+    low = name_key(name)
+    if "firework" in low:
+        return True
+    return any(
+        re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", low)
+        for phrase, _, _ in NIGHT_SHOWS
+    )
+
+
+def named_show_ride(found: dict, pool: list[dict]) -> dict:
+    """The live show entry for a named show, or a placeholder when it is not posted."""
+    pattern = rf"(?<![a-z0-9]){re.escape(found['phrase'])}(?![a-z0-9])"
+    for ride in pool:
+        if ride.get("type") != "SHOW" or ride.get("park") != found["park"]:
+            continue
+        if any(re.search(pattern, alias) for alias in ride.get("aliases", [])):
+            return ride
+    return {
+        "id": "show:" + name_key(found["name"]),
+        "name": found["name"],
+        "type": "SHOW",
+        "park": found["park"],
+        "aliases": [found["phrase"], name_key(found["name"])],
+    }
 
 
 def tokens(text: str, drop: set[str] | None = None) -> list[str]:
@@ -1236,10 +1290,7 @@ async def answer_shows(keys: list[str], world: dict[str, dict], context: dict, k
     if kind == "parade":
         wanted = [e for e in entries if "parade" in e["name"].lower() or "cavalcade" in e["name"].lower()]
     elif kind == "fireworks":
-        wanted = [
-            e for e in entries
-            if "firework" in e["name"].lower() or "luminous" in e["name"].lower() or "happily ever after" in e["name"].lower()
-        ]
+        wanted = [e for e in entries if is_fireworks_show(e["name"])]
         if not wanted:
             wanted = [e for e in entries if e["next"].hour >= 18]
     else:
@@ -1915,6 +1966,10 @@ async def _answer(message: str, context: dict | None = None) -> dict:
     if not rides and context.get("ride_id") and re.search(r"\b(it|that|this|again|same)\b", low):
         rides = [r for r in pool if r["id"] == context["ride_id"]]
 
+    named_show = night_show(raw)
+    if named_show:
+        rides = [named_show_ride(named_show, pool)]
+
     if len(rides) > 1 and rides[0].get("name") and rides[1].get("name"):
         top_score = rides[0]
         # Only ask for clarity when the names are genuinely close.
@@ -1942,7 +1997,7 @@ async def _answer(message: str, context: dict | None = None) -> dict:
     wants_closed = bool(re.search(CLOSED_WORDS, low))
     show_kind = (
         "parade" if re.search(r"\b(parades?|cavalcade)\b", low)
-        else "fireworks" if "firework" in low
+        else "fireworks" if "firework" in low or named_show
         else None
     )
 
@@ -1980,9 +2035,10 @@ async def _answer(message: str, context: dict | None = None) -> dict:
             # of the wrong kind (a parade question should get a parade).
             wrong_park = bool(parks) and ride.get("park") not in parks
             name_low = ride["name"].lower()
-            wrong_kind = bool(show_kind) and not any(
-                word in name_low
-                for word in (("parade", "cavalcade") if show_kind == "parade" else ("firework", "luminous", "happily ever after"))
+            wrong_kind = bool(show_kind) and not (
+                any(word in name_low for word in ("parade", "cavalcade"))
+                if show_kind == "parade"
+                else is_fireworks_show(name_low)
             )
             if wrong_park or wrong_kind:
                 ride = None

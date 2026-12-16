@@ -10,8 +10,10 @@ import base64
 import hashlib
 import hmac
 import os
+import posixpath
 import time
 from pathlib import Path
+from urllib.parse import unquote
 
 COOKIE = "mickey_pass"
 DEFAULT_DAYS = 365
@@ -59,14 +61,36 @@ def days() -> int:
     return min(max(value, 1), MAX_DAYS)
 
 
+def normalize_path(path: str) -> str:
+    """Canonical URL path: decoded, slash style, dot segments removed."""
+    raw = unquote(path or "/").replace("\\", "/")
+    trailing = raw.endswith("/")
+    clean = posixpath.normpath(raw)
+    if clean.startswith("//"):
+        clean = "/" + clean.lstrip("/")
+    if not clean.startswith("/"):
+        clean = "/" + clean
+    if trailing and clean != "/":
+        clean += "/"
+    return clean
+
+
 def needs_gate(path: str) -> bool:
     if not enabled():
         return False
-    if path in CLOSED_EXACT:
+    clean = normalize_path(path)
+    bare = clean.rstrip("/") or "/"
+    if clean in CLOSED_EXACT or bare in CLOSED_EXACT:
         return True
-    if path in OPEN_EXACT:
+    if clean in OPEN_EXACT:
         return False
-    return not any(path == prefix or path.startswith(prefix) for prefix in OPEN_PREFIXES)
+    for prefix in OPEN_PREFIXES:
+        if prefix.endswith("/"):
+            if clean.startswith(prefix):
+                return False
+        elif clean == prefix or clean.startswith(prefix + "/"):
+            return False
+    return True
 
 
 def _secret() -> bytes:

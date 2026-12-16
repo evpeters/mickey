@@ -2,7 +2,13 @@
 __pycache__
 *.pyc
 .git
+.env
+.env.*
+!.env.example
+static/mickey-source.zip
+*.zip
 data/cache
+mock
 mockups
 shots
 tests

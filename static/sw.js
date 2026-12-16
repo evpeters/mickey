@@ -1,13 +1,14 @@
 /* Mickey service worker: keeps the page shell for offline use.
    Park data (/api/...) is never cached here, so waits never look live when old. */
 
-const VERSION = "mickey-v25";
+const VERSION = "mickey-v26";
 const SHELL = [
   "/",
-  "/static/app.css?v=25",
-  "/static/app.js?v=25",
-  "/static/theme.js?v=25",
-  "/static/fireworks.svg?v=25",
+  "/static/app.css?v=26",
+  "/static/app.js?v=26",
+  "/static/theme.js?v=26",
+  "/static/zoom.js?v=26",
+  "/static/fireworks.svg?v=26",
   "/static/fonts/waltograph.ttf",
   "/static/icons/icon-32.png",
   "/static/icons/icon-180.png",
@@ -62,8 +63,12 @@ self.addEventListener("fetch", (event) => {
           }
           return fresh;
         } catch {
-          const cached = await caches.match("/");
-          return cached || Response.error();
+          // Only the app page may open from cache offline. /lock must stay locked.
+          if (url.pathname === "/") {
+            const cached = await caches.match("/");
+            if (cached) return cached;
+          }
+          return Response.error();
         }
       })()
     );
@@ -90,7 +95,8 @@ self.addEventListener("fetch", (event) => {
         }
         return fresh;
       } catch {
-        return (await caches.match("/")) || Response.error();
+        // A missing static file must not come back as the app page.
+        return Response.error();
       }
     })()
   );

@@ -32,6 +32,26 @@ class GateTest(unittest.TestCase):
         self.assertTrue(auth.needs_gate("/api/chat"))
         self.assertTrue(auth.needs_gate("/static/index.html"))
 
+    def test_gate_blocks_normalized_static_shell_paths(self):
+        self.unlock()
+        for path in (
+            "/static/./index.html",
+            "/static//index.html",
+            "/static/%2e/index.html",
+            "/static/index.html/",
+            "//static/index.html",
+            "/static/lock/../index.html",
+        ):
+            self.assertTrue(auth.needs_gate(path), path)
+
+    def test_gate_keeps_open_prefixes_bounded(self):
+        self.unlock()
+        self.assertFalse(auth.needs_gate("/lock"))
+        self.assertFalse(auth.needs_gate("/lock/"))
+        self.assertFalse(auth.needs_gate("/api/unlock"))
+        self.assertTrue(auth.needs_gate("/lock-other"))
+        self.assertTrue(auth.needs_gate("/api/unlocked"))
+
     def test_gate_leaves_health_and_lock_page_open(self):
         self.unlock()
         self.assertFalse(auth.needs_gate("/api/health"))

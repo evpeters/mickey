@@ -284,12 +284,13 @@
     return clean.length > 24 ? clean.slice(0, 23).trim() + "\u2026" : clean;
   }
 
-  function tickChip(ride) {
+  function tickChip(ride, clone) {
     const wait = Number(ride.wait) || 0;
     const name = String(ride.name || "");
     const visual = parkVisual(ride.park);
     return (
-      '<button class="tick ' + waitTone(wait) + '" type="button" tabindex="-1" data-ride="' +
+      '<button class="tick ' + waitTone(wait) + '" type="button"' +
+        (clone ? ' tabindex="-1"' : "") + ' data-ride="' +
         esc(ride.id) + '" data-ask="' +
         esc("How long is the wait for " + name + "?") + '">' +
         (visual ? '<span class="tick-tag ' + visual.cls + '">' + visual.tag + "</span>" : "") +
@@ -381,12 +382,14 @@
     }
 
     // The rides or park order changed: rebuild, and keep the place we reached.
-    const one = ordered.map(tickChip).join("");
+    const one = ordered.map(function (ride) { return tickChip(ride, false); }).join("");
+    const two = ordered.map(function (ride) { return tickChip(ride, true); }).join("");
     // The row is drawn twice, so the loop has no gap when it wraps.
+    // Only the first row is reachable by keyboard and screen readers.
     ticker.innerHTML =
       '<div class="ticker-track">' +
         '<span class="ticker-row">' + one + "</span>" +
-        '<span class="ticker-row" aria-hidden="true">' + one + "</span>" +
+        '<span class="ticker-row" aria-hidden="true">' + two + "</span>" +
       "</div>";
     ticker.hidden = false;
     tickerIds = orderKey;
@@ -425,13 +428,15 @@
     tickFrame = null;
     // No start screen means no work: the loop stops until it comes back.
     if (intro.hidden) return;
+    // Calm motion stops the loop entirely, not only the movement.
+    if (calm && calm.matches) return;
     tickFrame = requestAnimationFrame(tickStep);
     if (!tickTrack || !tickHalf) return;
     if (!tickLast) tickLast = now;
     const elapsed = Math.min(80, now - tickLast) / 1000;
     tickLast = now;
-    // A drag or a calm-motion setting stops the crawl, not the strip.
-    if (tickDragging || (calm && calm.matches)) return;
+    // A drag or a focused chip stops the crawl, not the strip.
+    if (tickDragging || ticker.contains(document.activeElement)) return;
     tickOffset = wrapTicker(tickOffset + TICK_SPEED * elapsed);
     paintTicker();
   }
@@ -443,6 +448,10 @@
     if (tickTrack && !tickHalf) {
       tickHalf = Math.round(tickTrack.scrollWidth / 2) || 0;
       tickOffset = wrapTicker(tickOffset);
+    }
+    if (calm && calm.matches) {
+      stopTicker();
+      return;
     }
     if (tickFrame) return;
     tickLast = 0;
@@ -461,6 +470,15 @@
       if (intro.hidden) stopTicker();
       else startTicker();
     }).observe(intro, { attributes: true, attributeFilter: ["hidden"] });
+  }
+
+  if (calm) {
+    const onCalm = function () {
+      if (calm.matches) stopTicker();
+      else startTicker();
+    };
+    if (calm.addEventListener) calm.addEventListener("change", onCalm);
+    else if (calm.addListener) calm.addListener(onCalm);
   }
 
   ticker.addEventListener("pointerdown", function (event) {
@@ -675,7 +693,14 @@
       (data.rides || []).forEach(function (ride) { next[ride.id] = ride; });
       status = data.data || null;
     } catch (err) {
-      favs.forEach(function (f) { next[f.id] = { id: f.id, name: f.name, wait: null }; });
+      // Keep the waits already on screen; the message says they may be old.
+      const old = favData || {};
+      favs.forEach(function (f) {
+        const prev = old[f.id];
+        next[f.id] = prev && prev.wait != null
+          ? prev
+          : { id: f.id, name: f.name, park: f.park, wait: null };
+      });
       status = { state: "unknown", at: null, label: "No signal. These waits may be old." };
     }
     if (req !== favReq) return;
@@ -685,6 +710,30 @@
     renderFavSheet();
   }
 
+  const sheetBackground = [
+    document.querySelector(".top"),
+    chat,
+    wrap,
+  ].filter(Boolean);
+
+  function setBackgroundInert(on) {
+    sheetBackground.forEach(function (el) {
+      if (on) {
+        el.setAttribute("inert", "");
+        el.setAttribute("aria-hidden", "true");
+      } else {
+        el.removeAttribute("inert");
+        el.removeAttribute("aria-hidden");
+      }
+    });
+  }
+
+  function focusAfterSheet() {
+    const fallback = refreshBtn && !refreshBtn.disabled ? refreshBtn : markClear;
+    if (!fallback) return;
+    try { fallback.focus({ preventScroll: true }); } catch (err) { fallback.focus(); }
+  }
+
   function openFavSheet() {
     if (!favLayer || !favs.length || favOpenState) return;
     clearTimeout(favCloseTimer);
@@ -692,9 +741,8 @@
     if (input && document.activeElement === input) input.blur();
     editingFavs = false;
     favOpenState = true;
-    favData = {};
-    favStatus = null;
     favLayer.hidden = false;
+    setBackgroundInert(true);
     if (favSheet) favSheet.style.transform = "";
     favScrim.style.opacity = "";
     renderFavSheet();
@@ -709,6 +757,7 @@
     if (!favOpenState) return;
     favOpenState = false;
     editingFavs = false;
+    setBackgroundInert(false);
     favLayer.classList.remove("is-open");
     if (favSheet) {
       favSheet.classList.remove("is-dragging");
@@ -725,6 +774,9 @@
       try { target.focus({ preventScroll: true }); } catch (err) { target.focus(); }
     } else if (!favOpen.hidden) {
       try { favOpen.focus({ preventScroll: true }); } catch (err) { favOpen.focus(); }
+    } else {
+      // Clear all hides the trigger, so focus a control that is still visible.
+      focusAfterSheet();
     }
   }
 
@@ -1308,7 +1360,8 @@
     drag = { x: event.clientX, y: event.clientY, dx: 0, locked: false, id: event.pointerId };
   });
 
-  chat.addEventListener("pointermove", function (event) {
+  // Listen on the window so a release outside the chat still ends the swipe.
+  window.addEventListener("pointermove", function (event) {
     if (!drag || event.pointerId !== drag.id) return;
     const dx = event.clientX - drag.x;
     const dy = event.clientY - drag.y;
@@ -1357,14 +1410,16 @@
     }
   }
 
-  chat.addEventListener("pointerup", endDrag);
-  chat.addEventListener("pointercancel", endDrag);
+  window.addEventListener("pointerup", endDrag);
+  window.addEventListener("pointercancel", endDrag);
+  window.addEventListener("blur", function () { endDrag(); });
 
   /* ------------------------------------------------------------ fireworks */
 
   // One full pass of the SVG show (1.667s). Repeat triggers restart it.
   // Fire on the word "fireworks" or the name of a Walt Disney World night show.
-  const FIREWORK_RE = /\b(?:fireworks?|happily[\s-]+ever[\s-]+after|fantasmic|luminous|epcot forever|illuminations?|harmonious|disney enchantment|galactic spectacular|(?:not[\s-]+so[\s-]+)?spooky spectacular|jingle bell,? jingle bam)\b/i;
+  // Keep in step with NIGHT_SHOWS in answers.py.
+  const FIREWORK_RE = /\b(?:fireworks?|happily[\s-]+ever[\s-]+after|fantasmic|luminous|epcot forever|illuminations?|harmonious|disney enchantment|galactic spectacular|(?:not[\s-]+so[\s-]+)?spooky spectacular|jingle bell,? jingle bam|wishes)\b/i;
   const FIREWORK_MS = 1700;
   let fireworkNode = null;
   let fireworkTimer = 0;
@@ -1410,7 +1465,7 @@
     layer.appendChild(art);
     document.body.appendChild(layer);
     fireworkNode = layer;
-    art.src = "/static/fireworks.svg?v=25";
+    art.src = "/static/fireworks.svg?v=26";
     // A broken or missing file must never leave the overlay up.
     fireworkLoadTimer = setTimeout(stopFireworks, 5000);
   }
@@ -1427,6 +1482,11 @@
     if (intro) intro.hidden = true;
     syncHomeScroll();
     let turn = reuseTurn || null;
+    // A refresh replaces the last answer in place instead of adding another one.
+    const replacing = !!(refresh && reuseTurn && history.length >= 2 &&
+      history[history.length - 1] && history[history.length - 1].role === "bot" &&
+      history[history.length - 2] && history[history.length - 2].role === "user" &&
+      history[history.length - 2].text === message);
     if (!turn) {
       turn = addUser(message);
       record({ role: "user", text: message });
@@ -1453,8 +1513,16 @@
       typing.remove();
       networkDown = false;
       updateSignal();
+      clearFailed();
+      if (replacing) {
+        const bots = chat.querySelectorAll(".turn.bot");
+        if (bots.length) bots[bots.length - 1].remove();
+        history[history.length - 1] = { role: "bot", reply: reply };
+        saveHistory();
+      } else {
+        record({ role: "bot", reply: reply });
+      }
       addBot(reply);
-      record({ role: "bot", reply: reply });
     } catch (err) {
       typing.remove();
       // TypeError means fetch never reached the server; a server error is not a signal drop.

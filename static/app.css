@@ -85,17 +85,13 @@
 html, body {
   height: 100%;
   margin: 0;
+  touch-action: pan-x pan-y;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 html {
   background: var(--bg);
-}
-
-/* The app stays at one size: no pinch zoom and no double-tap zoom. */
-html, body {
-  touch-action: pan-x pan-y;
-  -webkit-text-size-adjust: 100%;
-  text-size-adjust: 100%;
 }
 
 /* The glow sits on the page itself, not on a fixed layer, so the top edge stays crisp on iOS. */
@@ -177,7 +173,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 .wordmark:active { transform: scale(0.96); }
 
 .tagline {
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.22em;
   text-transform: uppercase;
@@ -236,7 +232,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   background: var(--ink);
   color: var(--paper);
   font-family: var(--sans);
-  font-size: 8.5px;
+  font-size: 9px;
   font-weight: 700;
   line-height: 1;
   display: grid;
@@ -638,7 +634,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 }
 
 .t-stub span {
-  font-size: 7.5px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -709,7 +705,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   border-radius: 5px;
   display: grid;
   place-items: center;
-  font-size: 8.5px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.03em;
   color: #fff7e8;
@@ -751,7 +747,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 
 .tick-wait small {
   font-family: var(--sans);
-  font-size: 8.5px;
+  font-size: 9px;
   font-weight: 600;
   color: var(--muted);
   margin-left: 2px;
@@ -966,7 +962,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   width: 26px;
   height: 20px;
   border-radius: 5px;
-  font-size: 8.5px;
+  font-size: 9px;
 }
 
 .rides-text {
@@ -1286,7 +1282,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 }
 
 .h-eyebrow {
-  font-size: 7.5px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.13em;
   text-transform: uppercase;
@@ -1308,7 +1304,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   background: rgba(255, 247, 232, 0.95);
   color: #2a211b;
   font-family: var(--sans);
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 700;
   line-height: 1.2;
   white-space: nowrap;
@@ -1346,7 +1342,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 .hero.plain .h-text h3 { color: var(--ink); }
 
 .h-text p {
-  font-size: 8.8px;
+  font-size: 9.5px;
   line-height: 1.3;
   color: rgba(255, 247, 232, 0.8);
   white-space: nowrap;
@@ -1396,7 +1392,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 .h-stub b.is-word { font-size: 17px; }
 
 .h-stub span {
-  font-size: 7px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1458,7 +1454,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 }
 
 .stat span {
-  font-size: 7px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -1618,7 +1614,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 
 .tl-x {
   min-height: 7px;
-  font-size: 6.4px;
+  font-size: 8px;
   line-height: 1;
   font-weight: 500;
   letter-spacing: -0.01em;
@@ -1654,7 +1650,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 .bs-l span {
   display: block;
   margin-bottom: 4px;
-  font-size: 7px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.13em;
   text-transform: uppercase;
@@ -1681,7 +1677,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 .bs-r .val { font-size: 25px; }
 
 .bs-r span {
-  font-size: 7px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1804,7 +1800,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   align-items: center;
   gap: 5px;
   margin-top: 2px;
-  font-size: 8.8px;
+  font-size: 9.5px;
   line-height: 1.3;
   color: var(--muted);
 }
@@ -1817,7 +1813,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   display: grid;
   place-items: center;
   font-style: normal;
-  font-size: 6.5px;
+  font-size: 8px;
   font-weight: 700;
   letter-spacing: 0.02em;
   line-height: 1;
@@ -2367,7 +2363,7 @@ body.lock-body { overflow: auto; }
 }
 
 .lock-stub-label {
-  font-size: 7.5px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.13em;
   text-transform: uppercase;
@@ -2385,7 +2381,7 @@ body.lock-body { overflow: auto; }
   place-items: center;
   background: var(--mk);
   color: #fff7e8;
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.02em;
 }
