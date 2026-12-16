@@ -1363,7 +1363,8 @@
   /* ------------------------------------------------------------ fireworks */
 
   // One full pass of the SVG show (1.667s). Repeat triggers restart it.
-  const FIREWORK_RE = /\bfireworks?\b/i;
+  // Fire on the word "fireworks" or the name of a Walt Disney World night show.
+  const FIREWORK_RE = /\b(?:fireworks?|happily[\s-]+ever[\s-]+after|fantasmic|luminous|epcot forever|illuminations?|harmonious|disney enchantment|galactic spectacular|(?:not[\s-]+so[\s-]+)?spooky spectacular|jingle bell,? jingle bam)\b/i;
   const FIREWORK_MS = 1700;
   let fireworkNode = null;
   let fireworkTimer = 0;
@@ -1409,7 +1410,7 @@
     layer.appendChild(art);
     document.body.appendChild(layer);
     fireworkNode = layer;
-    art.src = "/static/fireworks.svg?v=23";
+    art.src = "/static/fireworks.svg?v=24";
     // A broken or missing file must never leave the overlay up.
     fireworkLoadTimer = setTimeout(stopFireworks, 5000);
   }
