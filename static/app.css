@@ -617,8 +617,9 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   content: "";
   position: absolute;
   left: 0;
-  top: 0;
-  bottom: 0;
+  /* Stop at the ticket notches so the line never crosses them. */
+  top: 8px;
+  bottom: 8px;
   width: 2px;
   background-image: repeating-linear-gradient(180deg, rgba(255, 247, 232, 0.48) 0 4px, transparent 4px 8px);
   pointer-events: none;
@@ -1368,8 +1369,9 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   content: "";
   position: absolute;
   left: 0;
-  top: 0;
-  bottom: 0;
+  /* Stop at the ticket notches so the line never crosses them. */
+  top: 8px;
+  bottom: 8px;
   width: 2px;
   background-image: repeating-linear-gradient(180deg, rgba(255, 247, 232, 0.48) 0 4px, transparent 4px 8px);
   pointer-events: none;

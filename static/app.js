@@ -1465,7 +1465,7 @@
     layer.appendChild(art);
     document.body.appendChild(layer);
     fireworkNode = layer;
-    art.src = "/static/fireworks.svg?v=26";
+    art.src = "/static/fireworks.svg?v=27";
     // A broken or missing file must never leave the overlay up.
     fireworkLoadTimer = setTimeout(stopFireworks, 5000);
   }
