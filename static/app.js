@@ -289,7 +289,7 @@
     const name = String(ride.name || "");
     const visual = parkVisual(ride.park);
     return (
-      '<button class="tick ' + waitTone(wait) + '" type="button"' +
+      '<button class="tick ' + waitTone(wait) + (visual ? " acc-" + visual.cls : "") + '" type="button"' +
         (clone ? ' tabindex="-1"' : "") + ' data-ride="' +
         esc(ride.id) + '" data-ask="' +
         esc("How long is the wait for " + name + "?") + '">' +
@@ -356,8 +356,9 @@
       const value = chip.querySelector(".tick-wait");
       if (!ride || !value) return;
       const wait = Number(ride.wait) || 0;
+      const visual = parkVisual(ride.park);
       if (value.firstChild) value.firstChild.nodeValue = String(wait);
-      chip.className = "tick " + waitTone(wait);
+      chip.className = "tick " + waitTone(wait) + (visual ? " acc-" + visual.cls : "");
     });
   }
 
@@ -1046,6 +1047,68 @@
     );
   }
 
+  function compare(b) {
+    const rows = b.rows || [];
+    const max = Math.max.apply(null, [1].concat(rows.map(function (r) { return Number(r.wait) || 0; })));
+    const keys = rows.map(function (r) { return r.parkKey || ""; });
+    const sameKey = keys.length && keys[0] && keys.every(function (k) { return k === keys[0]; });
+    const mixed = !sameKey;
+    const headerVisual = sameKey ? parkVisual(keys[0]) : null;
+    const parkLine = headerVisual
+      ? '<span class="cmp-park"><i class="ptag ' + headerVisual.cls + '">' + headerVisual.tag + "</i>" +
+        esc(rows[0].park || headerVisual.name) + "</span>"
+      : (mixed && rows.length
+        ? '<span class="cmp-park">' + rows.length + " parks</span>"
+        : "");
+    const body = rows.map(function (r) {
+      const visual = mixed ? parkVisual(r.parkKey) : null;
+      const tone = r.tone || waitTone(Number(r.wait) || 0);
+      const numeric = Number(r.wait) || 0;
+      const pct = numeric > 0 ? Math.max(3, (numeric / max) * 100) : 0;
+      const wait = r.wait != null
+        ? '<span class="cmp-wait"><b class="' + esc(tone) + '">' + esc(r.wait) + "</b><span>min</span></span>"
+        : '<span class="cmp-wait"><b class="is-word muted">' + esc(r.status || "No wait") + "</b></span>";
+      const track = r.wait != null
+        ? '<div class="cmp-track"><i class="fill ' + esc(tone) + '" style="width:' + pct.toFixed(1) + '%"></i></div>'
+        : "";
+      const sub = r.diff || r.sub
+        ? '<div class="cmp-sub">' +
+            (r.diff ? '<span class="cmp-diff">' + esc(r.diff) + "</span>" : "") +
+            (r.sub ? '<span>' + esc(r.sub) + "</span>" : "") +
+          "</div>"
+        : "";
+      return (
+        '<div class="cmp-row' + (r.highlight ? " win" : "") + '">' +
+          '<div class="cmp-line">' +
+            '<span class="cmp-name-wrap">' +
+              (visual ? '<i class="ptag ' + visual.cls + '">' + visual.tag + "</i>" : "") +
+              '<span class="cmp-name">' + esc(r.name) + "</span>" +
+            "</span>" +
+            wait +
+          "</div>" + track + sub +
+        "</div>"
+      );
+    }).join("");
+    const pick = b.pick;
+    const stub = pick
+      ? '<div class="cmp-stub"><div><span class="k">' + esc(pick.label || "Ride now") + "</span><b>" +
+        esc(pick.name) + '</b></div><div class="cmp-pick"><b class="' + esc(pick.tone || "muted") + '">' +
+        esc(pick.wait) + "</b><span>min</span></div></div>"
+      : "";
+    return (
+      '<section class="card cmp" aria-label="Ride compare">' +
+        '<div class="cmp-top">' +
+          '<span class="cmp-eyebrow">' +
+            '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h6M4 12h10M4 17h7"/><path d="M17 5v6M14 8h6"/></svg>' +
+            "Ride compare" +
+          "</span>" +
+          parkLine +
+        "</div>" +
+        body + stub +
+      "</section>"
+    );
+  }
+
   // "3 PM" or "3:30 PM" to hours on a 24-hour clock.
   function hourOf(label) {
     const m = /^\s*(\d{1,2})(?::\d{2})?\s*(AM|PM)/i.exec(String(label || ""));
@@ -1158,6 +1221,7 @@
     if (!b || !b.type) return "";
     if (b.type === "hero") return hero(b);
     if (b.type === "bars") return bars(b);
+    if (b.type === "compare") return compare(b);
     if (b.type === "timeline") return timeline(b);
     if (b.type === "ranks") return ranks(b);
     if (b.type === "list") return list(b);
@@ -1465,7 +1529,7 @@
     layer.appendChild(art);
     document.body.appendChild(layer);
     fireworkNode = layer;
-    art.src = "/static/fireworks.svg?v=27";
+    art.src = "/static/fireworks.svg?v=28";
     // A broken or missing file must never leave the overlay up.
     fireworkLoadTimer = setTimeout(stopFireworks, 5000);
   }

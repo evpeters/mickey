@@ -511,6 +511,16 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 .park-card.hs { background: linear-gradient(135deg, #982a40, #72182c); }
 .park-card.ak { background: linear-gradient(135deg, #347a48, #275b36); }
 
+/* Park color accents: a soft park-color shadow under tickets in the light theme. */
+:root[data-theme="light"] .park-card.mk,
+:root[data-theme="light"] .hero.mk { box-shadow: 0 6px 16px rgba(45, 59, 143, 0.24); }
+:root[data-theme="light"] .park-card.ep,
+:root[data-theme="light"] .hero.ep { box-shadow: 0 6px 16px rgba(14, 123, 133, 0.24); }
+:root[data-theme="light"] .park-card.hs,
+:root[data-theme="light"] .hero.hs { box-shadow: 0 6px 16px rgba(140, 36, 56, 0.24); }
+:root[data-theme="light"] .park-card.ak,
+:root[data-theme="light"] .hero.ak { box-shadow: 0 6px 16px rgba(46, 106, 63, 0.24); }
+
 .park-card.plain {
   background: var(--card);
   border: 1.5px solid var(--line);
@@ -758,6 +768,16 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 .tick.mid .tick-wait { color: var(--gold-ink); }
 .tick.high .tick-wait,
 .tick.hot .tick-wait { color: var(--orange-ink); }
+
+/* Park color follows the ride onto its ticker chip. */
+.tick.acc-mk { background: rgba(61, 80, 196, 0.16); border-color: rgba(61, 80, 196, 0.45); }
+.tick.acc-ep { background: rgba(15, 143, 153, 0.16); border-color: rgba(15, 143, 153, 0.45); }
+.tick.acc-hs { background: rgba(156, 42, 66, 0.18); border-color: rgba(156, 42, 66, 0.45); }
+.tick.acc-ak { background: rgba(52, 122, 74, 0.18); border-color: rgba(52, 122, 74, 0.45); }
+:root[data-theme="light"] .tick.acc-mk { background: rgba(45, 59, 143, 0.09); border-color: rgba(45, 59, 143, 0.32); }
+:root[data-theme="light"] .tick.acc-ep { background: rgba(14, 123, 133, 0.09); border-color: rgba(14, 123, 133, 0.32); }
+:root[data-theme="light"] .tick.acc-hs { background: rgba(140, 36, 56, 0.08); border-color: rgba(140, 36, 56, 0.30); }
+:root[data-theme="light"] .tick.acc-ak { background: rgba(46, 106, 63, 0.09); border-color: rgba(46, 106, 63, 0.32); }
 
 /* ---------------------------------------------------------------- saved rides sheet */
 
@@ -1553,6 +1573,222 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
   margin-top: 4px;
   font-size: 9px;
   line-height: 1.35;
+  color: var(--muted);
+}
+
+/* compare card */
+.cmp { overflow: hidden; }
+
+.cmp-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px 10px;
+}
+
+.cmp-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gold-ink);
+}
+
+.cmp-eyebrow svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cmp-park {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmp-row { position: relative; padding: 10px 14px 11px; }
+
+.cmp-row + .cmp-row::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 0;
+  height: 2px;
+  background-image: repeating-linear-gradient(90deg, var(--line) 0 4px, transparent 4px 8px);
+  pointer-events: none;
+}
+
+.cmp-row.win { background: linear-gradient(180deg, rgba(126, 220, 154, 0.07), transparent); }
+:root[data-theme="light"] .cmp-row.win { background: linear-gradient(180deg, rgba(46, 154, 87, 0.07), transparent); }
+
+.cmp-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cmp-name-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cmp-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.cmp-wait {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+}
+
+.cmp-wait b {
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: 23px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmp-wait b.low { color: var(--green-ink); }
+.cmp-wait b.mid { color: var(--gold-ink); }
+.cmp-wait b.high,
+.cmp-wait b.hot { color: var(--orange-ink); }
+.cmp-wait b.muted { color: var(--muted); }
+.cmp-wait b.is-word { font-size: 14px; letter-spacing: 0; }
+
+.cmp-wait span {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.cmp-track {
+  height: 4px;
+  margin-top: 7px;
+  border-radius: 99px;
+  background: var(--track);
+  overflow: hidden;
+}
+
+.cmp-track .fill { height: 100%; border-radius: 99px; }
+
+.cmp-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+  font-size: 9.5px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.cmp-diff {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(126, 220, 154, 0.14);
+  color: var(--green-ink);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+:root[data-theme="light"] .cmp-diff { background: rgba(46, 154, 87, 0.12); }
+
+.cmp-stub {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px 11px;
+}
+
+.cmp-stub::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background-image: repeating-linear-gradient(90deg, var(--line-strong) 0 4px, transparent 4px 8px);
+  pointer-events: none;
+}
+
+.cmp-stub .k {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--muted);
+  line-height: 1;
+}
+
+.cmp-stub b {
+  display: block;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.cmp-pick {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.cmp-pick b {
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: 25px;
+  line-height: 1;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmp-pick b.low { color: var(--green-ink); }
+.cmp-pick b.mid { color: var(--gold-ink); }
+.cmp-pick b.high,
+.cmp-pick b.hot { color: var(--orange-ink); }
+
+.cmp-pick span {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
   color: var(--muted);
 }
 

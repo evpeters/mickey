@@ -404,6 +404,39 @@ def match_rides(text: str, pool: list[dict], limit: int = 4) -> list[dict]:
     return [ride for score, ride in ranked[:limit] if score >= 55]
 
 
+COMPARE_SPLIT = re.compile(r"\s+(?:or|vs\.?|versus|against)\s+", re.IGNORECASE)
+COMPARE_WORD = re.compile(r"\b(?:compare|comparison|vs|versus|better|worse|shorter|longer|faster|which)\b")
+
+
+def find_compare_rides(text: str, pool: list[dict]) -> list[dict]:
+    """Rides named on two or more sides of a compare question, in the order asked."""
+    rides = [ride for ride in pool if (ride.get("type") or "").upper() != "SHOW"]
+    parts = COMPARE_SPLIT.split(text or "")
+    found: list[dict] = []
+    seen: set[str] = set()
+    if len(parts) >= 2:
+        for part in parts:
+            matches = match_rides(part, rides, limit=1)
+            if not matches:
+                continue
+            ride = matches[0]
+            if ride["id"] not in seen:
+                seen.add(ride["id"])
+                found.append(ride)
+        if len(found) >= 2:
+            return found[:3]
+        found, seen = [], set()
+    # "compare Space Mountain and Big Thunder": one text holds both names.
+    if COMPARE_WORD.search(name_key(text)):
+        for ride in match_rides(text, rides, limit=3):
+            if ride["id"] not in seen:
+                seen.add(ride["id"])
+                found.append(ride)
+        if len(found) >= 2:
+            return found[:3]
+    return []
+
+
 # ---------------------------------------------------------------- blocks
 
 
@@ -818,6 +851,128 @@ async def answer_ride_best(ride: dict, world: dict[str, dict], context: dict, da
             "Which park has the longest waits?",
         ],
         "context": {"ride_id": fresh["id"], "ride_name": fresh["name"], "park": park_key, "intent": "ride_best"},
+    }
+
+
+def _no_wait_line(item: dict) -> str:
+    name = item["ride"]["name"]
+    if item["status"] == "DOWN":
+        return f"{name} is temporarily down right now."
+    if item["status"] == "CLOSED":
+        return f"{name} is not operating right now."
+    return f"{name} has no standby wait posted right now."
+
+
+async def answer_compare_rides(rides: list[dict], world: dict[str, dict], context: dict) -> dict:
+    items = []
+    for ride in rides:
+        park_key = ride.get("park") or ""
+        park = world.get(park_key) or {}
+        fresh = next((r for r in park.get("rides", []) if r.get("id") == ride.get("id")), None) or ride
+        wait = fresh.get("wait")
+        if isinstance(wait, bool) or not isinstance(wait, (int, float)):
+            wait = None
+        status = (fresh.get("status") or "").upper()
+        if wait is None and status == "OPERATING":
+            status = "UNKNOWN"
+        items.append({
+            "ride": fresh,
+            "park_key": park_key,
+            "park": park,
+            "park_name": PARKS.get(park_key, {}).get("name") or park.get("name") or "",
+            "wait": int(wait) if wait is not None else None,
+            "status": status,
+        })
+
+    with_waits = sorted(
+        (item for item in items if item["wait"] is not None),
+        key=lambda item: (item["wait"], item["ride"]["name"].lower()),
+    )
+    without = [item for item in items if item["wait"] is None]
+    ordered = with_waits + without
+    best = with_waits[0] if with_waits else None
+    diff = with_waits[1]["wait"] - best["wait"] if len(with_waits) >= 2 else 0
+    has_diff = diff > 0
+    tied = len(with_waits) >= 2 and diff == 0
+
+    rows = []
+    for item in ordered:
+        ride = item["ride"]
+        wait = item["wait"]
+        tone, _ = tone_for(wait)
+        median = (item["park"].get("stats") or {}).get("median")
+        row = {
+            "name": ride["name"],
+            "parkKey": item["park_key"] if item["park_key"] in MAIN_PARKS else "",
+            "park": item["park_name"],
+            "wait": wait,
+            "tone": tone,
+            "status": "",
+            "diff": "",
+            "sub": "",
+            "highlight": has_diff and item is best,
+        }
+        if wait is None:
+            if item["status"] == "DOWN":
+                row["status"] = "Down"
+                row["sub"] = "Temporarily down right now"
+            elif item["status"] == "CLOSED":
+                row["status"] = "Closed"
+                row["sub"] = "Not operating right now"
+            else:
+                row["status"] = "No wait"
+                row["sub"] = "No standby wait posted"
+        elif has_diff and item is best:
+            row["diff"] = f"{diff} min less"
+            row["sub"] = "Shorter line right now" if len(with_waits) == 2 else "Shortest line right now"
+        elif tied and wait == best["wait"]:
+            row["sub"] = "Tied for shortest right now"
+        elif median is not None:
+            gap = wait - median
+            if abs(gap) <= 5:
+                row["sub"] = f"Close to {item['park_name']} median"
+            else:
+                side = "above" if gap > 0 else "below"
+                row["sub"] = f"{abs(int(gap))} min {side} {item['park_name']} median"
+        rows.append(row)
+
+    pick = None
+    if has_diff:
+        pick_tone, _ = tone_for(best["wait"])
+        pick = {
+            "label": "Ride now",
+            "name": best["ride"]["name"],
+            "wait": best["wait"],
+            "tone": pick_tone,
+        }
+
+    names = [item["ride"]["name"] for item in ordered]
+    if has_diff:
+        text = f"{names[0]} is {diff} min shorter than {names[1]} right now."
+    elif tied:
+        text = f"{names[0]} and {names[1]} are tied at {best['wait']} min right now."
+    elif len(with_waits) == 1:
+        text = f"{names[0]} is at {with_waits[0]['wait']} min right now."
+    else:
+        text = " ".join(_no_wait_line(item) for item in ordered)
+    if len(with_waits) > 2:
+        rest = "; ".join(f"{item['ride']['name']} is at {item['wait']} min" for item in with_waits[2:])
+        text += f" {rest[0].upper()}{rest[1:]}."
+    if with_waits:
+        for item in without:
+            text += " " + _no_wait_line(item)
+
+    focus = best or ordered[0]
+    focus_write = focus["park_key"] if focus["park_key"] in MAIN_PARKS else context.get("park", "")
+    return {
+        "text": text,
+        "blocks": [{"type": "compare", "rows": rows, "pick": pick}],
+        "suggestions": [
+            f"Best time for {names[0]}",
+            f"How busy is {focus['park_name']}?" if focus["park_name"] else "Which park has the longest waits?",
+            "Which park has the longest waits?",
+        ],
+        "context": {"park": focus_write, "intent": "compare_rides"},
     }
 
 
@@ -1932,7 +2087,7 @@ async def _answer(message: str, context: dict | None = None) -> dict:
         return {
             "text": (
                 "I read live waits and park hours for Walt Disney World. I can show a ride's wait, "
-                "the best time to ride, Lightning Lane windows, show and parade times, rides that "
+                "compare two rides, the best time to ride, Lightning Lane windows, show and parade times, rides that "
                 "are down, which restaurants are open, and which park is busiest. You can type or tap the mic."
             ),
             "blocks": [],
@@ -1969,6 +2124,11 @@ async def _answer(message: str, context: dict | None = None) -> dict:
     named_show = night_show(raw)
     if named_show:
         rides = [named_show_ride(named_show, pool)]
+
+    compared = find_compare_rides(raw, pool)
+    if compared:
+        world = await world_live()
+        return await answer_compare_rides(compared, world, context)
 
     if len(rides) > 1 and rides[0].get("name") and rides[1].get("name"):
         top_score = rides[0]
