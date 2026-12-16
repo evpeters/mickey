@@ -91,6 +91,13 @@ html {
   background: var(--bg);
 }
 
+/* The app stays at one size: no pinch zoom and no double-tap zoom. */
+html, body {
+  touch-action: pan-x pan-y;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 /* The glow sits on the page itself, not on a fixed layer, so the top edge stays crisp on iOS. */
 body {
   background:

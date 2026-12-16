@@ -2,9 +2,27 @@
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#fbf4e6">
-<script src="/static/theme.js?v=24"></script>
+<script>
+  // Keep the app at one size: iOS Safari ignores the viewport zoom settings.
+  (function () {
+    document.addEventListener("gesturestart", function (event) { event.preventDefault(); });
+    document.addEventListener("gesturechange", function (event) { event.preventDefault(); });
+    document.addEventListener("touchmove", function (event) {
+      if (event.touches.length > 1) event.preventDefault();
+    }, { passive: false });
+    var lastTap = 0;
+    document.addEventListener("touchend", function (event) {
+      var target = event.target;
+      var control = target.closest && target.closest("button, a, input, textarea, select, label, [role='button']");
+      var now = Date.now();
+      if (!control && event.touches.length === 0 && now - lastTap < 320) event.preventDefault();
+      lastTap = control ? 0 : now;
+    }, { passive: false });
+  })();
+</script>
+<script src="/static/theme.js?v=25"></script>
 <title>Mickey — Walt Disney World, live</title>
 <meta name="description" content="Ask Mickey about live wait times, park hours and the best time to ride at Walt Disney World.">
 <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/icon-32.png">
@@ -18,7 +36,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Grandstander:wght@600;700;800&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/app.css?v=24">
+<link rel="stylesheet" href="/static/app.css?v=25">
 <!-- Wordmark: Waltograph by Justin Callaghan, free for personal use (CC BY-NC-SA). -->
 </head>
 <body>
@@ -111,7 +129,7 @@
   </div>
 </template>
 
-<script src="/static/app.js?v=24" defer></script>
+<script src="/static/app.js?v=25" defer></script>
 <script>
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", function () {
