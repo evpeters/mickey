@@ -1,8 +1,10 @@
 """Mickey answer engine.
 
-No paid language model is connected. The assistant reads live wait times and
-park hours, then answers with park logic: intent detection, ride matching and
-formatted answer cards. It asks a short follow-up when the question is unclear.
+The Python rules read live wait times and park hours, then answer with park
+logic: intent detection, ride matching and formatted answer cards. It asks a
+short follow-up when the question is unclear. When the rules cannot match a
+question and GROQ_API_KEY is set, ai.py asks Groq to turn it into a question
+the rules can answer.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ import difflib
 import re
 from datetime import date, datetime, timedelta
 
+import ai
 import data as parkdata
 from data import (
     ET,
@@ -2051,6 +2054,13 @@ def unknown(message: str, context: dict, suggestions: list[str] | None = None) -
     }
 
 
+def _no_match(message: str, context: dict, suggestions: list[str] | None = None) -> dict:
+    """A reply the rules could not match. respond() may send these to the AI fallback."""
+    reply = unknown(message, context, suggestions)
+    reply["_unmatched"] = True
+    return reply
+
+
 def greeting() -> dict:
     return {
         "text": (
@@ -2265,28 +2275,78 @@ async def _answer(message: str, context: dict | None = None) -> dict:
         return unknown("The live park data did not load. Wait a minute and ask again.", context)
 
     if "wait" in words or "ride" in words:
-        return {
-            "text": "I could not match that ride. Which attraction do you mean?",
-            "blocks": [],
-            "suggestions": [
+        return _no_match(
+            "I could not match that ride. Which attraction do you mean?",
+            context,
+            [
                 "How long is the wait for Dumbo?",
                 "How long is the wait for Space Mountain?",
                 "How long is the wait for Flight of Passage?",
             ],
-            "context": context,
-        }
+        )
 
-    return unknown(
+    return _no_match(
         "I can help with live waits, the best time to ride, park hours, show times and closed rides. "
         "Try asking about one ride or one park, or tap one of these.",
         context,
     )
 
 
+def ai_catalog(pool: list[dict]) -> dict:
+    """Ride and show names, plus parks, for the Groq fallback prompt."""
+    entries: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for ride in pool:
+        name = (ride.get("name") or "").strip()
+        park = ride.get("park")
+        if not name or park not in PARKS:
+            continue
+        kind = "SHOW" if (ride.get("type") or "").upper() == "SHOW" else "ATTRACTION"
+        key = (park, parkdata.name_key(name))
+        if key in seen:
+            continue
+        seen.add(key)
+        entries.append({"name": name, "park": park, "type": kind})
+    for _phrase, park, name in NIGHT_SHOWS:
+        key = (park, parkdata.name_key(name))
+        if key in seen:
+            continue
+        seen.add(key)
+        entries.append({"name": name, "park": park, "type": "SHOW"})
+    return {
+        "rides": entries,
+        "parks": [{"key": key, "name": info["name"]} for key, info in PARKS.items()],
+    }
+
+
+async def _ai_fallback(message: str, context: dict | None, original: dict) -> dict:
+    """Ask Groq to reword an unmatched question, then run the rules again."""
+    try:
+        pool = await ride_pool()
+    except DataError:
+        return original
+    catalog = ai_catalog(pool)
+    try:
+        question = await ai.parse_question(message, context or {}, catalog)
+    except Exception:
+        return original
+    if not question:
+        return original
+    try:
+        retry = await _answer(question, context)
+    except Exception:
+        return original
+    if retry.pop("_unmatched", False):
+        return original
+    return retry
+
+
 async def respond(message: str, context: dict | None = None) -> dict:
     """Answer a question, then label how old the waits behind it are."""
     parkdata.reset_status()
     reply = await _answer(message, context)
+    if reply.pop("_unmatched", False) and ai.enabled():
+        reply = await _ai_fallback(message, context, reply)
     status = parkdata.request_status()
     if status:
         reply["data"] = status
