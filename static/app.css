@@ -2659,6 +2659,65 @@ body.lock-body { overflow: auto; }
   -webkit-user-drag: none;
 }
 
+/* iPhone Safari ignores the manifest orientation and has no orientation lock.
+   Keep the app upright by covering it when the phone is sideways. */
+.turn-layer {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  align-items: center;
+  justify-content: center;
+  padding: 20px calc(20px + env(safe-area-inset-right)) 20px calc(20px + env(safe-area-inset-left));
+  background:
+    radial-gradient(420px 300px at 50% 0%, var(--glow), transparent 72%),
+    var(--paper);
+  color: var(--ink);
+  text-align: center;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  touch-action: none;
+}
+
+.turn-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 320px;
+}
+
+.turn-phone {
+  width: 44px;
+  height: 44px;
+  fill: none;
+  stroke: var(--red);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  margin-bottom: 10px;
+}
+
+.turn-title {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: 21px;
+  line-height: 1.2;
+  color: var(--ink);
+}
+
+.turn-copy {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* Phone held sideways (iPhone landscape is 430px tall or less). */
+@media (orientation: landscape) and (max-height: 500px) {
+  .turn-layer { display: flex; }
+}
+
 /* ---------------------------------------------------------------- responsive */
 
 @media (max-width: 560px) {
