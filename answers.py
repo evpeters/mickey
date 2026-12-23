@@ -170,7 +170,7 @@ STOPWORDS = PARK_STOPWORDS | {
     "who", "why", "best", "go", "going", "gone", "should", "i", "we", "you",
     "me", "my", "our", "us", "now", "right", "currently", "today", "tonight",
     "tomorrow", "this", "that", "it", "its", "minute", "minutes", "min", "mins",
-    "or", "and", "vs", "versus", "with", "about", "to", "of", "do", "does",
+    "or", "and", "vs", "versus", "with", "about", "over", "to", "of", "do", "does",
     "did", "can", "could", "tell", "show", "give", "get", "have", "has", "had",
     "there", "any", "some", "good", "better", "worse", "worst", "longest",
     "shortest", "shorter", "longer", "busy", "busiest", "crowded", "crowds",
@@ -199,6 +199,11 @@ SHOW_WORDS = r"\b(shows?|showtimes?|parades?|fireworks|cavalcade)\b"
 CLOSED_WORDS = r"\b(closed|down|broken|refurbished|refurbishment|shut|unavailable)\b"
 FOOD_WORDS = (
     r"\b(restaurants?|dining|eat|eating|food|breakfast|lunch|dinner|snack|cafe|menus?|reservations?|"
+    r"quick service|table service)\b"
+)
+# Food words that clearly ask about food, not a meal name inside a ride question.
+FOOD_STRONG = (
+    r"\b(restaurants?|dining|eat|eating|food|snack|cafe|menus?|reservations?|"
     r"quick service|table service)\b"
 )
 LIGHTNING_WORDS = (
@@ -354,7 +359,12 @@ def alias_fuzzy(text: str, alias: str) -> float:
     return best
 
 
-def match_rides(text: str, pool: list[dict], limit: int = 4) -> list[dict]:
+def score_rides(text: str, pool: list[dict]) -> list[tuple[float, dict]]:
+    """Every ride that fits the text, with a score, best first.
+
+    A single shared word is not enough: "space coaster" must not pick Buzz
+    Lightyear's Space Ranger Spin just because both contain "space".
+    """
     low = expand(text)
     query_tokens = tokens(text)
     scored: dict[str, tuple[float, dict]] = {}
@@ -374,11 +384,6 @@ def match_rides(text: str, pool: list[dict], limit: int = 4) -> list[dict]:
                 score = max(score, 78 - len(name_tokens))
             elif overlap >= 0.6:
                 score = max(score, 60 + overlap * 10)
-
-        # One long, exact word is enough: "soarin over the world".
-        if score < 58 and name_tokens:
-            if any(word in name_tokens for word in query_tokens if len(word) >= 5):
-                score = max(score, 58)
 
         # Small typos: "spash mountain", "dumboo".
         if score < 80:
@@ -404,7 +409,26 @@ def match_rides(text: str, pool: list[dict], limit: int = 4) -> list[dict]:
             scored[ride["id"]] = (score, ride)
 
     ranked = sorted(scored.values(), key=lambda item: -item[0])
-    return [ride for score, ride in ranked[:limit] if score >= 55]
+    return [(score, ride) for score, ride in ranked if score >= 55]
+
+
+def match_rides(text: str, pool: list[dict], limit: int = 4) -> list[dict]:
+    return [ride for score, ride in score_rides(text, pool)[:limit]]
+
+
+def unsure_match(scored: list[tuple[float, dict]]) -> bool:
+    """True when the rules are not sure which ride the guest means.
+
+    That covers a tie for first place, and a weak score (under 80) that is
+    within 2 points of the next ride. Confident matches never come here.
+    """
+    if not scored:
+        return False
+    top = scored[0][0]
+    second = scored[1][0] if len(scored) > 1 else 0.0
+    if len(scored) > 1 and second == top:
+        return True
+    return top < 80 and top - second <= 2
 
 
 COMPARE_SPLIT = re.compile(r"\s+(?:or|vs\.?|versus|against)\s+", re.IGNORECASE)
@@ -2126,19 +2150,41 @@ async def _answer(message: str, context: dict | None = None) -> dict:
         pool = await ride_pool()
     except DataError:
         return unknown("I cannot reach the park data right now. Check the signal and ask again.", context)
-    rides = match_rides(raw, pool)
+    scored = score_rides(raw, pool)
+    rides = [item for _, item in scored[:4]]
+    unsure = unsure_match(scored)
+    if unsure and parks:
+        # "space at epcot": a named park settles an unsure match.
+        in_park = [(score, item) for score, item in scored if item.get("park") in parks]
+        if in_park:
+            scored = in_park
+            rides = [item for _, item in scored[:4]]
+            unsure = unsure_match(scored)
 
     if not rides and context.get("ride_id") and re.search(r"\b(it|that|this|again|same)\b", low):
         rides = [r for r in pool if r["id"] == context["ride_id"]]
+        unsure = False
 
     named_show = night_show(raw)
     if named_show:
         rides = [named_show_ride(named_show, pool)]
+        unsure = False
 
     compared = find_compare_rides(raw, pool)
     if compared:
         world = await world_live()
         return await answer_compare_rides(compared, world, context)
+
+    if unsure and rides:
+        # Try AI first (respond calls it for _no_match). If AI is off or also
+        # unsure, the guest gets this short list of rides to pick from.
+        names = [r["name"] for r in rides[:3]]
+        listed = ", ".join(names[:-1]) + f" or {names[-1]}"
+        return _no_match(
+            f"I found more than one match: {listed}. Which one do you mean?",
+            {**context, "intent": "ambiguous"},
+            names[:3],
+        )
 
     if len(rides) > 1 and rides[0].get("name") and rides[1].get("name"):
         top_score = rides[0]
@@ -2157,12 +2203,30 @@ async def _answer(message: str, context: dict | None = None) -> dict:
 
     ride = rides[0] if rides else None
     wants_best = any(w in low for w in BEST_WORDS)
-    wants_hours = any(re.search(rf"(?<![a-z]){re.escape(w)}(?![a-z])", low) for w in HOURS_WORDS) or "what time" in low
+    has_hours_word = any(
+        re.search(rf"(?<![a-z]){re.escape(w)}(?![a-z])", low) for w in HOURS_WORDS
+    )
+    wants_hours = has_hours_word or "what time" in low
+    # "Space Mountain close", "Space Mountain hours", "when does it open".
+    # Plain "is Space Mountain open" still asks for the ride's status and wait.
+    ride_hours = any(
+        re.search(rf"(?<![a-z]){re.escape(w)}(?![a-z])", low)
+        for w in HOURS_WORDS
+        if w not in ("open", "opens")
+    ) or (
+        bool(re.search(r"(?<![a-z])(open|opens)(?![a-z])", low))
+        and ("what time" in low or bool(re.search(r"\bwhen\b", low)))
+    )
     wants_short = any(w in low for w in SHORTEST_WORDS)
     wants_long = any(w in low for w in LONGEST_WORDS)
     which_park = "which park" in low or "what park" in low
     wants_show = bool(re.search(SHOW_WORDS, low)) and "show me" not in low
-    wants_food = bool(re.search(FOOD_WORDS, low))
+    # "lunch" alone is a weak food clue: "which ride after lunch?" is a ride question.
+    strong_food = bool(re.search(FOOD_STRONG, low))
+    asks_ride = any(w in words for w in ("ride", "rides", "queue", "queues", "line", "lines"))
+    wants_food = strong_food or (
+        bool(re.search(FOOD_WORDS, low)) and not ride and not asks_ride
+    )
     wants_lightning = bool(re.search(LIGHTNING_WORDS, low)) and not re.search(LIGHTNING_VERB, low)
     wants_closed = bool(re.search(CLOSED_WORDS, low))
     show_kind = (
@@ -2177,6 +2241,16 @@ async def _answer(message: str, context: dict | None = None) -> dict:
             world = await world_live()
             focus = ride if ride and named_for_pass(ride, low) else None
             return await answer_lightning(focus, parks, world, context)
+
+        # Ride closing times follow the park: "what time does Space Mountain close".
+        if ride and ride_hours and ride.get("type") != "SHOW":
+            park_key = ride.get("park")
+            reply = await answer_hours([park_key] if park_key else parks, context, day)
+            park_name = (PARKS.get(park_key or "") or {}).get("name")
+            if park_name and reply.get("blocks"):
+                reply["text"] += f" Ride hours at {park_name} follow the park."
+                reply["blocks"][0]["title"] = f"Park hours — {ride['name']}"
+            return reply
 
         # A restaurant name in the text is a better clue than a fuzzy ride guess.
         if wants_food or not ride or wants_hours or wants_closed:
