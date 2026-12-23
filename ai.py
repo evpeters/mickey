@@ -1,10 +1,14 @@
-"""Optional Groq fallback for questions the Python rules cannot match.
+"""Optional AI fallback for questions the Python rules cannot match.
 
 The rules always run first. Only when they find no match does Mickey ask
-Groq to turn the guest's words into a small JSON parse. That parse becomes
-a plain question the rules already know how to answer, so every answer card,
-number and check still comes from answers.py. No API key means this module
-does nothing.
+an AI service to turn the guest's words into a small JSON parse. That parse
+becomes a plain question the rules already know how to answer, so every
+answer card, number and check still comes from answers.py. No API key means
+this module does nothing.
+
+Two services are supported:
+- Groq, when GROQ_API_KEY is set (first choice).
+- Google Gemini, when GEMINI_API_KEY is set and GROQ_API_KEY is not.
 """
 
 from __future__ import annotations
@@ -18,7 +22,9 @@ import httpx
 from data import ET, name_key
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-DEFAULT_MODEL = "openai/gpt-oss-20b"
+GROQ_DEFAULT_MODEL = "openai/gpt-oss-20b"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+GEMINI_DEFAULT_MODEL = "gemini-2.5-flash-lite"
 TIMEOUT = httpx.Timeout(8.0, connect=3.0)
 
 INTENTS = (
@@ -104,20 +110,39 @@ Rules:
 """
 
 
-def api_key() -> str:
+def groq_key() -> str:
     return (os.environ.get("GROQ_API_KEY") or "").strip()
 
 
+def gemini_key() -> str:
+    return (os.environ.get("GEMINI_API_KEY") or "").strip()
+
+
+def provider() -> str:
+    """Which AI service to call: "groq", "gemini", or "" when no key is set."""
+    if groq_key():
+        return "groq"
+    if gemini_key():
+        return "gemini"
+    return ""
+
+
 def enabled() -> bool:
-    """True when a Groq API key is set. The rules work without it."""
-    return bool(api_key())
+    """True when a Groq or Gemini API key is set. The rules work without one."""
+    return bool(provider())
 
 
-def model() -> str:
-    return (os.environ.get("GROQ_MODEL") or DEFAULT_MODEL).strip() or DEFAULT_MODEL
+def groq_model() -> str:
+    return (os.environ.get("GROQ_MODEL") or GROQ_DEFAULT_MODEL).strip() or GROQ_DEFAULT_MODEL
 
 
-def _build_payload(message: str, context: dict, catalog: dict) -> dict:
+def gemini_model() -> str:
+    value = (os.environ.get("GEMINI_MODEL") or GEMINI_DEFAULT_MODEL).strip()
+    return value or GEMINI_DEFAULT_MODEL
+
+
+def _prompt(message: str, context: dict, catalog: dict) -> tuple[str, str]:
+    """The system prompt and the user text sent to the AI service."""
     park_names = {
         entry["key"]: entry.get("name") or entry["key"]
         for entry in catalog.get("parks") or []
@@ -149,11 +174,16 @@ def _build_payload(message: str, context: dict, catalog: dict) -> dict:
         user += "Conversation focus: " + "; ".join(focus) + ".\n"
     user += "Allowed attractions and shows by park:\n" + "\n".join(lines)
     user += f"\n\nGuest question: {message}\nReturn JSON only."
+    return SYSTEM_PROMPT, user
 
+
+def _build_payload(message: str, context: dict, catalog: dict) -> dict:
+    """The request body for Groq's chat completions endpoint."""
+    system, user = _prompt(message, context, catalog)
     return {
-        "model": model(),
+        "model": groq_model(),
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system},
             {"role": "user", "content": user},
         ],
         "response_format": {
@@ -166,6 +196,21 @@ def _build_payload(message: str, context: dict, catalog: dict) -> dict:
         },
         "temperature": 0,
         "max_completion_tokens": 1024,
+    }
+
+
+def _build_gemini_payload(message: str, context: dict, catalog: dict) -> dict:
+    """The request body for Gemini's generateContent endpoint."""
+    system, user = _prompt(message, context, catalog)
+    return {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": [{"text": user}]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseJsonSchema": SCHEMA,
+            "temperature": 0,
+            "maxOutputTokens": 1024,
+        },
     }
 
 
@@ -328,7 +373,7 @@ async def _ask_groq(payload: dict) -> str | None:
             response = await client.post(
                 GROQ_URL,
                 headers={
-                    "Authorization": "Bearer " + api_key(),
+                    "Authorization": "Bearer " + groq_key(),
                     "Content-Type": "application/json",
                 },
                 json=payload,
@@ -342,16 +387,47 @@ async def _ask_groq(payload: dict) -> str | None:
         return None
 
 
+async def _ask_gemini(payload: dict) -> str | None:
+    """Send one Gemini generateContent request and return the reply text."""
+    try:
+        url = GEMINI_URL.format(model=gemini_model())
+        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+            response = await client.post(
+                url,
+                headers={
+                    "x-goog-api-key": gemini_key(),
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+        if response.status_code != 200:
+            return None
+        data = response.json()
+        parts = data["candidates"][0]["content"]["parts"]
+        text = "".join(
+            part.get("text", "")
+            for part in parts
+            if isinstance(part, dict) and not part.get("thought")
+        )
+        return text if text.strip() else None
+    except Exception:
+        return None
+
+
 async def parse_question(
     message: str,
     context: dict,
     catalog: dict,
     today: date | None = None,
 ) -> str | None:
-    """Ask Groq to sort an unmatched question into a rule-shaped question."""
-    if not enabled():
+    """Ask the AI service to sort an unmatched question into a rule-shaped question."""
+    which = provider()
+    if which == "groq":
+        content = await _ask_groq(_build_payload(message, context, catalog))
+    elif which == "gemini":
+        content = await _ask_gemini(_build_gemini_payload(message, context, catalog))
+    else:
         return None
-    content = await _ask_groq(_build_payload(message, context, catalog))
     if not content:
         return None
     try:

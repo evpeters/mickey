@@ -1,4 +1,4 @@
-"""Checks for the optional Groq fallback."""
+"""Checks for the optional AI fallback (Groq and Gemini)."""
 
 import asyncio
 import json
@@ -277,14 +277,120 @@ class GroqRequestTests(unittest.TestCase):
             self.assertEqual(ai._build_payload("hi", {}, CATALOG)["model"], "openai/gpt-oss-120b")
 
 
+class GeminiRequestTests(unittest.TestCase):
+    def setUp(self):
+        FakeClient.response = None
+        FakeClient.error = None
+        FakeClient.calls = []
+        patcher = mock.patch.object(ai.httpx, "AsyncClient", FakeClient)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.env = mock.patch.dict(
+            os.environ, {"GROQ_API_KEY": "", "GEMINI_API_KEY": "gem-key", "GEMINI_MODEL": ""}
+        )
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def test_gemini_is_used_when_only_its_key_is_set(self):
+        self.assertEqual(ai.provider(), "gemini")
+        self.assertTrue(ai.enabled())
+
+    def test_groq_wins_when_both_keys_are_set(self):
+        with mock.patch.dict(os.environ, {"GROQ_API_KEY": "groq-key"}):
+            self.assertEqual(ai.provider(), "groq")
+
+    def test_request_sends_key_header_and_returns_text(self):
+        FakeClient.response = FakeResponse(
+            200,
+            {"candidates": [{"content": {"parts": [{"text": '{"intent":"none"}'}]}}]},
+        )
+        content = asyncio.run(ai._ask_gemini(ai._build_gemini_payload("hi", {}, CATALOG)))
+        self.assertEqual(content, '{"intent":"none"}')
+        call = FakeClient.calls[0]
+        self.assertEqual(
+            call["url"],
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+        )
+        self.assertEqual(call["headers"]["x-goog-api-key"], "gem-key")
+        self.assertNotIn("gem-key", json.dumps(call["json"]))
+        self.assertNotIn("gem-key", call["url"])
+
+    def test_thought_parts_are_skipped(self):
+        FakeClient.response = FakeResponse(
+            200,
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": "thinking...", "thought": True},
+                                {"text": '{"intent":"none"}'},
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+        content = asyncio.run(ai._ask_gemini({}))
+        self.assertEqual(content, '{"intent":"none"}')
+
+    def test_http_error_returns_none(self):
+        FakeClient.response = FakeResponse(429, {"error": "quota"})
+        self.assertIsNone(asyncio.run(ai._ask_gemini({})))
+
+    def test_network_error_and_blocked_reply_return_none(self):
+        FakeClient.error = RuntimeError("offline")
+        self.assertIsNone(asyncio.run(ai._ask_gemini({})))
+        FakeClient.error = None
+        FakeClient.response = FakeResponse(200, {"promptFeedback": {"blockReason": "OTHER"}})
+        self.assertIsNone(asyncio.run(ai._ask_gemini({})))
+
+    def test_payload_uses_system_prompt_and_json_schema(self):
+        payload = ai._build_gemini_payload("when is the rocket coaster shortest", {"park": "mk"}, CATALOG)
+        self.assertEqual(payload["systemInstruction"]["parts"][0]["text"], ai.SYSTEM_PROMPT)
+        user = payload["contents"][0]["parts"][0]["text"]
+        self.assertIn("when is the rocket coaster shortest", user)
+        self.assertIn("Magic Kingdom [mk]", user)
+        self.assertIn("Space Mountain (ride)", user)
+        self.assertIn("last park in focus: mk", user)
+        config = payload["generationConfig"]
+        self.assertEqual(config["responseMimeType"], "application/json")
+        self.assertEqual(config["responseJsonSchema"], ai.SCHEMA)
+        self.assertEqual(config["temperature"], 0)
+
+    def test_model_can_be_overridden(self):
+        with mock.patch.dict(os.environ, {"GEMINI_MODEL": "gemini-2.5-flash"}):
+            self.assertEqual(ai.gemini_model(), "gemini-2.5-flash")
+        self.assertEqual(ai.gemini_model(), "gemini-2.5-flash-lite")
+
+    def test_parse_question_routes_to_gemini(self):
+        reply = {
+            "intent": "ride_wait",
+            "rides": ["Space Mountain"],
+            "parks": [],
+            "day": "none",
+            "show_kind": "none",
+        }
+        FakeClient.response = FakeResponse(
+            200, {"candidates": [{"content": {"parts": [{"text": json.dumps(reply)}]}}]}
+        )
+        with mock.patch.object(ai, "_ask_groq", AsyncMock()) as groq:
+            question = asyncio.run(ai.parse_question("that rocket ride", {}, CATALOG, today=TODAY))
+        groq.assert_not_awaited()
+        self.assertEqual(question, "How long is the wait for Space Mountain?")
+
+
 class NoKeyTests(unittest.TestCase):
     def test_no_key_means_no_call(self):
-        with mock.patch.dict(os.environ, {"GROQ_API_KEY": ""}):
+        with mock.patch.dict(os.environ, {"GROQ_API_KEY": "", "GEMINI_API_KEY": ""}):
             self.assertFalse(ai.enabled())
-            with mock.patch.object(ai, "_ask_groq", AsyncMock()) as ask:
-                result = asyncio.run(ai.parse_question("rocket ride", {}, CATALOG, today=TODAY))
+            self.assertEqual(ai.provider(), "")
+            with mock.patch.object(ai, "_ask_groq", AsyncMock()) as groq:
+                with mock.patch.object(ai, "_ask_gemini", AsyncMock()) as gemini:
+                    result = asyncio.run(ai.parse_question("rocket ride", {}, CATALOG, today=TODAY))
         self.assertIsNone(result)
-        ask.assert_not_awaited()
+        groq.assert_not_awaited()
+        gemini.assert_not_awaited()
 
 
 def ride(ride_id: str, name: str, park: str, wait: int | None = 30, kind: str = "ATTRACTION") -> dict:
@@ -341,6 +447,44 @@ class FallbackTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def test_gemini_key_only_uses_gemini_end_to_end(self):
+        patcher = mock.patch.dict(os.environ, {"GROQ_API_KEY": "", "GEMINI_API_KEY": "gem-key"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        FakeClient.calls = []
+        FakeClient.response = FakeResponse(
+            200,
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "intent": "ride_wait",
+                                            "rides": ["Space Mountain"],
+                                            "parks": [],
+                                            "day": "none",
+                                            "show_kind": "none",
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+        patcher = mock.patch.object(ai.httpx, "AsyncClient", FakeClient)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        reply = asyncio.run(answers.respond("that rocket hill with the fast cars", {}))
+        self.assertEqual(len(FakeClient.calls), 1)
+        self.assertIn("generativelanguage.googleapis.com", FakeClient.calls[0]["url"])
+        self.assertIn("Space Mountain is at 55 minutes", reply["text"])
+        self.assertEqual(reply["context"]["intent"], "ride_wait")
+
     def test_rules_first_never_calls_ai_when_rule_matches(self):
         self.use_key()
         with mock.patch.object(ai, "parse_question", AsyncMock()) as parse:
@@ -390,7 +534,9 @@ class FallbackTests(unittest.TestCase):
         self.assertEqual(reply["context"]["intent"], "compare_rides")
 
     def test_no_key_keeps_the_normal_unmatched_reply(self):
-        self.use_key("")
+        patcher = mock.patch.dict(os.environ, {"GROQ_API_KEY": "", "GEMINI_API_KEY": ""})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         with mock.patch.object(ai, "parse_question", AsyncMock()) as parse:
             reply = asyncio.run(answers.respond("tell me a joke about dragons", {}))
         parse.assert_not_awaited()

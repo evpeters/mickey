@@ -3,8 +3,8 @@
 The Python rules read live wait times and park hours, then answer with park
 logic: intent detection, ride matching and formatted answer cards. It asks a
 short follow-up when the question is unclear. When the rules cannot match a
-question and GROQ_API_KEY is set, ai.py asks Groq to turn it into a question
-the rules can answer.
+question and an AI key (GROQ_API_KEY or GEMINI_API_KEY) is set, ai.py asks
+that service to turn it into a question the rules can answer.
 """
 
 from __future__ import annotations
@@ -2293,7 +2293,7 @@ async def _answer(message: str, context: dict | None = None) -> dict:
 
 
 def ai_catalog(pool: list[dict]) -> dict:
-    """Ride and show names, plus parks, for the Groq fallback prompt."""
+    """Ride and show names, plus parks, for the AI fallback prompt."""
     entries: list[dict] = []
     seen: set[tuple[str, str]] = set()
     for ride in pool:
@@ -2320,7 +2320,7 @@ def ai_catalog(pool: list[dict]) -> dict:
 
 
 async def _ai_fallback(message: str, context: dict | None, original: dict) -> dict:
-    """Ask Groq to reword an unmatched question, then run the rules again."""
+    """Ask the AI service to sort an unmatched question, then run the rules again."""
     try:
         pool = await ride_pool()
     except DataError:
