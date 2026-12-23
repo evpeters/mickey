@@ -117,7 +117,8 @@ Rules:
 - Use "ride_wait" when the guest asks about one ride's status, even if they say closed or down.
 - For "day", use "today", "tomorrow", an ISO date YYYY-MM-DD when the guest names a date, or "none".
 - For "show_kind", use "parade", "fireworks", or "none".
-- If no intent fits, or a ride is not clearly in the list, use "none" or leave "rides" empty.
+- A loose description can still point to one ride: "space coaster" means Space Mountain. Pick the best fit from the list instead of none.
+- Use "none", or leave "rides" empty, only when nothing in the list fits the ride or show.
 """
 
 
