@@ -173,6 +173,17 @@
     );
   }
 
+  // A small note beside the live status, only when a model sorted the question.
+  function aiMarkup(ai) {
+    if (!ai || !ai.model) return "";
+    return (
+      '<span class="ai-note" title="An AI model sorted this question. The waits still come from the parks.">' +
+        '<span class="ai-mark" aria-hidden="true">✦</span>' +
+        "AI · " + esc(String(ai.model)) +
+      "</span>"
+    );
+  }
+
   function renderStatus(data) {
     lastStatus = data || null;
     if (!dataStatus) return;
@@ -1246,7 +1257,7 @@
       return '<button class="chip" type="button" data-send="' + esc(s) + '">' + esc(s) + "</button>";
     }).join("");
     const fav = favButton(reply);
-    const age = ageMarkup(reply.data);
+    const meta = ageMarkup(reply.data) + aiMarkup(reply.ai);
 
     const turn = document.createElement("div");
     turn.className = "turn bot";
@@ -1257,7 +1268,7 @@
         (blocks ? '<div class="card-stack">' + blocks + "</div>" : "") +
         fav +
         (chips ? '<div class="chips">' + chips + "</div>" : "") +
-        age +
+        (meta ? '<div class="turn-meta">' + meta + "</div>" : "") +
       "</div>";
     chat.appendChild(turn);
     scrollToReply(turn);

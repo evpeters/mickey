@@ -2338,6 +2338,10 @@ async def _ai_fallback(message: str, context: dict | None, original: dict) -> di
         return original
     if retry.pop("_unmatched", False):
         return original
+    # Tell the app which model helped, so the reply can name it.
+    info = ai.model_used()
+    if info:
+        retry["ai"] = info
     return retry
 
 

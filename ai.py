@@ -152,6 +152,16 @@ def gemini_model() -> str:
     return value or GEMINI_DEFAULT_MODEL
 
 
+def model_used() -> dict:
+    """The AI service and model to name on a reply, or {} when no key is set."""
+    which = provider()
+    if which == "groq":
+        return {"provider": "groq", "model": groq_model()}
+    if which == "gemini":
+        return {"provider": "gemini", "model": gemini_model()}
+    return {}
+
+
 def _prompt(message: str, context: dict, catalog: dict) -> tuple[str, str]:
     """The system prompt and the user text sent to the AI service."""
     park_names = {

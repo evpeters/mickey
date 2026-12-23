@@ -435,6 +435,31 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, a:focus-visib
 .data-age[data-state="cached"] .da-text,
 .data-age.is-cached .da-text { color: var(--gold-ink); }
 
+/* Live status row under a reply: wait age, plus the AI model when one was used. */
+.turn-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.ai-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.data-age + .ai-note {
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+
+.ai-mark { font-size: 8px; line-height: 1; color: var(--gold); }
+
 /* Fallback questions when park data is not ready. */
 .prompt {
   display: flex;

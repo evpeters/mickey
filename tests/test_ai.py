@@ -414,6 +414,7 @@ class NoKeyTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GROQ_API_KEY": "", "GEMINI_API_KEY": ""}):
             self.assertFalse(ai.enabled())
             self.assertEqual(ai.provider(), "")
+            self.assertEqual(ai.model_used(), {})
             with mock.patch.object(ai, "_ask_groq", AsyncMock()) as groq:
                 with mock.patch.object(ai, "_ask_gemini", AsyncMock()) as gemini:
                     result = asyncio.run(ai.parse_question("rocket ride", {}, CATALOG, today=TODAY))
@@ -513,6 +514,7 @@ class FallbackTests(unittest.TestCase):
         self.assertIn("generativelanguage.googleapis.com", FakeClient.calls[0]["url"])
         self.assertIn("Space Mountain is at 55 minutes", reply["text"])
         self.assertEqual(reply["context"]["intent"], "ride_wait")
+        self.assertEqual(reply["ai"], {"provider": "gemini", "model": "gemini-3.5-flash-lite"})
 
     def test_rules_first_never_calls_ai_when_rule_matches(self):
         self.use_key()
@@ -522,6 +524,7 @@ class FallbackTests(unittest.TestCase):
         self.assertIn("Space Mountain is at 55 minutes", reply["text"])
         self.assertEqual(reply["blocks"][0]["type"], "hero")
         self.assertNotIn("_unmatched", reply)
+        self.assertNotIn("ai", reply)
 
     def test_unmatched_question_goes_to_ai_then_rules(self):
         self.use_key()
@@ -561,6 +564,16 @@ class FallbackTests(unittest.TestCase):
             ["Big Thunder Mountain Railroad", "Space Mountain"],
         )
         self.assertEqual(reply["context"]["intent"], "compare_rides")
+        self.assertEqual(reply["ai"], {"provider": "groq", "model": "openai/gpt-oss-20b"})
+
+    def test_ai_label_shows_the_model_override(self):
+        patcher = mock.patch.dict(
+            os.environ,
+            {"GROQ_API_KEY": "", "GEMINI_API_KEY": "gem-key", "GEMINI_MODEL": "gemini-3.8-flash"},
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.assertEqual(ai.model_used(), {"provider": "gemini", "model": "gemini-3.8-flash"})
 
     def test_no_key_keeps_the_normal_unmatched_reply(self):
         patcher = mock.patch.dict(os.environ, {"GROQ_API_KEY": "", "GEMINI_API_KEY": ""})
@@ -572,6 +585,7 @@ class FallbackTests(unittest.TestCase):
         self.assertTrue(reply["text"].startswith("I can help with live waits"))
         self.assertEqual(reply["blocks"], [])
         self.assertNotIn("_unmatched", reply)
+        self.assertNotIn("ai", reply)
 
     def test_ai_unavailable_keeps_the_normal_reply(self):
         self.use_key()
@@ -579,6 +593,7 @@ class FallbackTests(unittest.TestCase):
             reply = asyncio.run(answers.respond("tell me a joke about dragons", {}))
         self.assertTrue(reply["text"].startswith("I can help with live waits"))
         self.assertNotIn("_unmatched", reply)
+        self.assertNotIn("ai", reply)
 
     def test_ai_error_keeps_the_normal_reply(self):
         self.use_key()
