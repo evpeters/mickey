@@ -175,6 +175,7 @@ class FakeResponse:
     def __init__(self, status_code: int, payload: dict):
         self.status_code = status_code
         self._payload = payload
+        self.text = payload if isinstance(payload, str) else json.dumps(payload)
 
     def json(self) -> dict:
         return self._payload
@@ -309,7 +310,7 @@ class GeminiRequestTests(unittest.TestCase):
         call = FakeClient.calls[0]
         self.assertEqual(
             call["url"],
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
         )
         self.assertEqual(call["headers"]["x-goog-api-key"], "gem-key")
         self.assertNotIn("gem-key", json.dumps(call["json"]))
@@ -356,12 +357,40 @@ class GeminiRequestTests(unittest.TestCase):
         config = payload["generationConfig"]
         self.assertEqual(config["responseMimeType"], "application/json")
         self.assertEqual(config["responseJsonSchema"], ai.SCHEMA)
-        self.assertEqual(config["temperature"], 0)
+        self.assertEqual(config["maxOutputTokens"], 1024)
+        self.assertNotIn("temperature", config)
 
     def test_model_can_be_overridden(self):
-        with mock.patch.dict(os.environ, {"GEMINI_MODEL": "gemini-2.5-flash"}):
-            self.assertEqual(ai.gemini_model(), "gemini-2.5-flash")
-        self.assertEqual(ai.gemini_model(), "gemini-2.5-flash-lite")
+        with mock.patch.dict(os.environ, {"GEMINI_MODEL": "gemini-3.8-flash"}):
+            self.assertEqual(ai.gemini_model(), "gemini-3.8-flash")
+        self.assertEqual(ai.gemini_model(), "gemini-3.5-flash-lite")
+
+    def test_http_error_is_logged_without_the_key(self):
+        FakeClient.response = FakeResponse(
+            404,
+            {
+                "error": {
+                    "code": 404,
+                    "message": "models/gemini-2.5-flash-lite is no longer available to new users.",
+                }
+            },
+        )
+        with self.assertLogs("mickey.ai", "WARNING") as logs:
+            self.assertIsNone(asyncio.run(ai._ask_gemini({})))
+        line = "\n".join(logs.output)
+        self.assertIn("404", line)
+        self.assertIn("no longer available to new users", line)
+        self.assertIn("gemini-3.5-flash-lite", line)
+        self.assertNotIn("gem-key", line)
+
+    def test_non_json_reply_is_logged(self):
+        FakeClient.response = FakeResponse(
+            200, {"candidates": [{"content": {"parts": [{"text": "I cannot help"}]}}]}
+        )
+        with self.assertLogs("mickey.ai", "WARNING") as logs:
+            result = asyncio.run(ai.parse_question("that rocket ride", {}, CATALOG, today=TODAY))
+        self.assertIsNone(result)
+        self.assertIn("was not JSON", "\n".join(logs.output))
 
     def test_parse_question_routes_to_gemini(self):
         reply = {

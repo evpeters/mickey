@@ -14,6 +14,7 @@ Two services are supported:
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import date, datetime, timedelta
 
@@ -24,8 +25,18 @@ from data import ET, name_key
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_DEFAULT_MODEL = "openai/gpt-oss-20b"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-GEMINI_DEFAULT_MODEL = "gemini-2.5-flash-lite"
+# Gemini 2.5 models are closed to projects that never used them. New keys
+# must use 3.5 Flash-Lite, which has a free tier and JSON schema output.
+GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"
 TIMEOUT = httpx.Timeout(8.0, connect=3.0)
+
+# Warnings go to stderr, so Render shows them in the service logs.
+logger = logging.getLogger("mickey.ai")
+
+
+def _clip(text: str, limit: int = 300) -> str:
+    """One short line for a log message."""
+    return " ".join(str(text or "").split())[:limit]
 
 INTENTS = (
     "ride_wait",
@@ -205,10 +216,10 @@ def _build_gemini_payload(message: str, context: dict, catalog: dict) -> dict:
     return {
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "user", "parts": [{"text": user}]}],
+        # No temperature: 3.5 Flash-Lite and later models ignore it.
         "generationConfig": {
             "responseMimeType": "application/json",
             "responseJsonSchema": SCHEMA,
-            "temperature": 0,
             "maxOutputTokens": 1024,
         },
     }
@@ -379,11 +390,21 @@ async def _ask_groq(payload: dict) -> str | None:
                 json=payload,
             )
         if response.status_code != 200:
+            logger.warning(
+                "Groq %s reply %s: %s",
+                groq_model(),
+                response.status_code,
+                _clip(getattr(response, "text", "")),
+            )
             return None
         data = response.json()
         content = data["choices"][0]["message"]["content"]
-        return content if isinstance(content, str) else None
-    except Exception:
+        if not isinstance(content, str) or not content.strip():
+            logger.warning("Groq %s gave no text", groq_model())
+            return None
+        return content
+    except Exception as exc:
+        logger.warning("Groq request failed: %s: %s", type(exc).__name__, _clip(str(exc)))
         return None
 
 
@@ -401,16 +422,31 @@ async def _ask_gemini(payload: dict) -> str | None:
                 json=payload,
             )
         if response.status_code != 200:
+            logger.warning(
+                "Gemini %s reply %s: %s",
+                gemini_model(),
+                response.status_code,
+                _clip(getattr(response, "text", "")),
+            )
             return None
         data = response.json()
-        parts = data["candidates"][0]["content"]["parts"]
+        candidates = data.get("candidates") or []
+        parts = candidates[0]["content"]["parts"] if candidates else []
         text = "".join(
             part.get("text", "")
             for part in parts
             if isinstance(part, dict) and not part.get("thought")
         )
-        return text if text.strip() else None
-    except Exception:
+        if not text.strip():
+            logger.warning(
+                "Gemini %s gave no text: %s",
+                gemini_model(),
+                _clip(response.text),
+            )
+            return None
+        return text
+    except Exception as exc:
+        logger.warning("Gemini request failed: %s: %s", type(exc).__name__, _clip(str(exc)))
         return None
 
 
@@ -433,5 +469,10 @@ async def parse_question(
     try:
         parsed = json.loads(content)
     except Exception:
+        logger.warning("%s reply was not JSON: %s", which, _clip(content))
         return None
-    return question_from_parse(parsed, catalog, today=today)
+    question = question_from_parse(parsed, catalog, today=today)
+    if not question:
+        logger.warning("%s parse gave no usable question: %s", which, _clip(content))
+        return None
+    return question
