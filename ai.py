@@ -262,7 +262,7 @@ RECAP_SCHEMA = {
     "additionalProperties": False,
 }
 
-RECAP_PROMPT = """You write a short recap of the day for a Walt Disney World park app. Use only the facts in the list. Do not add rides, numbers, times or facts that are not in the list. Write 3 to 5 short sentences in simple English, one sentence per item. No bullet points, no markdown, no emoji. Start with the busiest park and its waits. Then mention the longest lines, rides that are down, and any fireworks or hours in the facts. If a fact is missing, leave it out. Return JSON only."""
+RECAP_PROMPT = """You write a short recap of the day for a Walt Disney World park app. Use only the facts in the list. Do not add rides, numbers, times or facts that are not in the list. Write 3 to 5 short sentences in simple English, one sentence per item. No bullet points, no markdown, no emoji. If the facts list one park, start with that park and its waits. If they list more than one park, start with the busiest park and its waits. Then mention the longest lines, rides that are down, and any fireworks or hours in the facts. If a fact is missing, leave it out. Return JSON only."""
 
 
 def groq_key() -> str:
