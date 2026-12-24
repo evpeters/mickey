@@ -1,9 +1,11 @@
 """Checks for true wait age, one park state and the refresh button."""
 
 import asyncio
+import time
 import unittest
 from datetime import date, datetime, timedelta
 from unittest import mock
+from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import data
@@ -87,6 +89,78 @@ class WaitAgeTests(unittest.TestCase):
         })
         self.assertEqual(status["state"], "cached")
 
+    def test_world_status_ignores_a_closed_park(self):
+        now = time.time()
+        status = data.world_status({
+            "mk": {"wait_at": now - 60, "fetched_at": now, "stale": False, "state": {"state": "open"}},
+            "ak": {"wait_at": now - 25 * 60, "fetched_at": now, "stale": False, "state": {"state": "closed"}},
+        })
+        self.assertEqual(status["state"], "live")
+
+    def test_world_status_ignores_a_park_before_opening(self):
+        now = time.time()
+        status = data.world_status({
+            "mk": {"wait_at": now - 60, "fetched_at": now, "stale": False, "state": {"state": "open"}},
+            "ak": {"wait_at": now - 25 * 60, "fetched_at": now, "stale": False, "state": {"state": "before"}},
+        })
+        self.assertEqual(status["state"], "live")
+
+    def test_world_status_ignores_a_stale_closed_park(self):
+        now = time.time()
+        status = data.world_status({
+            "mk": {"wait_at": now - 60, "fetched_at": now, "stale": False, "state": {"state": "open"}},
+            "ak": {"wait_at": now - 25 * 60, "fetched_at": now, "stale": True, "state": {"state": "closed"}},
+        })
+        self.assertEqual(status["state"], "live")
+
+    def test_world_status_counts_every_park_when_all_are_closed(self):
+        now = time.time()
+        status = data.world_status({
+            "mk": {"wait_at": now - 60, "fetched_at": now, "stale": False, "state": {"state": "closed"}},
+            "ak": {"wait_at": now - 25 * 60, "fetched_at": now, "stale": False, "state": {"state": "closed"}},
+        })
+        self.assertEqual(status["state"], "cached")
+
+
+class RequestStatusTests(unittest.TestCase):
+    def setUp(self):
+        data.reset_status()
+
+    def tearDown(self):
+        data.reset_status()
+
+    def test_request_status_ignores_a_closed_park(self):
+        now = time.time()
+        data.note_status("mk", now - 60, False, open_now=True)
+        data.note_status("ak", now - 25 * 60, False, open_now=False)
+        status = data.request_status()
+        self.assertEqual(status["state"], "live")
+
+    def test_request_status_is_cached_when_every_park_is_closed(self):
+        now = time.time()
+        data.note_status("mk", now - 25 * 60, False, open_now=False)
+        status = data.request_status()
+        self.assertEqual(status["state"], "cached")
+
+    def test_park_view_notes_a_closed_park_for_chat_status(self):
+        now = time.time()
+        live = {
+            "key": "ak",
+            **data.PARKS["ak"],
+            "rides": [],
+            "restaurants": [],
+            "stats": data.ride_stats([]),
+            "wait_at": now - 25 * 60,
+            "fetched_at": now,
+            "stale": False,
+        }
+        data.note_status("mk", now - 30, False, open_now=True)
+        with mock.patch.object(data, "park_live", AsyncMock(return_value=live)), \
+             mock.patch.object(data, "park_schedule", AsyncMock(return_value=[])):
+            asyncio.run(data.park_view("ak"))
+        status = data.request_status()
+        self.assertEqual(status["state"], "live")
+
 
 class _Response:
     status_code = 200
@@ -160,12 +234,26 @@ class ParkStateTests(unittest.TestCase):
         info = hours(now, closes=22)
         self.assertEqual(data.park_state(info, now=now)["state"], "closed")
 
-    def test_party_night_with_live_rides_is_open(self):
+    def test_live_rides_do_not_override_posted_closing_hours(self):
         now = now_at(22, 35)
         info = hours(now, opens=9, closes=18)
         state = data.park_state(info, now=now, live=live(now, count=12, minutes_ago=10))
+        self.assertEqual(state["state"], "closed")
+        self.assertEqual(state["label"], "Closed for today")
+        self.assertEqual(state["detail"], "Closed at 6:00 PM")
+
+    def test_live_rides_before_posted_opening_can_show_open(self):
+        now = now_at(7)
+        info = hours(now, opens=9, closes=22)
+        state = data.park_state(info, now=now, live=live(now, count=12, minutes_ago=1))
         self.assertEqual(state["state"], "open")
-        self.assertIn("past posted hours", state["detail"])
+        self.assertEqual(state["detail"], "until 10:00 PM")
+
+    def test_missing_hours_with_live_rides_show_open(self):
+        now = now_at(15)
+        state = data.park_state(None, now=now, live=live(now, count=12, minutes_ago=1))
+        self.assertEqual(state["state"], "open")
+        self.assertEqual(state["detail"], "hours not posted")
 
     def test_old_waits_do_not_keep_a_closed_park_open(self):
         now = now_at(23)

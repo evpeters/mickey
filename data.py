@@ -165,25 +165,28 @@ def start_refresh(force: bool = True) -> None:
     """Make the rest of this request read the parks again, not the cache."""
     _force_fetch.set(force)
 
-# One question can read parks through several helpers. This holds the oldest
-# fetch time seen during that question. A ContextVar keeps requests apart.
+# One question can read parks through several helpers. This holds each park's
+# wait age seen during that question. A ContextVar keeps requests apart.
 _status: ContextVar[dict | None] = ContextVar("mickey_data_status", default=None)
 
 
 def reset_status() -> None:
-    _status.set(None)
+    # A dict, not None, so gathered tasks share it and their notes survive.
+    _status.set({})
 
 
-def note_status(at: float | None, stale: bool) -> None:
-    prev = _status.get()
-    if prev is None:
-        _status.set({"at": at, "stale": bool(stale)})
-        return
-    ats = [a for a in (prev.get("at"), at) if a]
-    _status.set({
-        "at": min(ats) if ats else None,
-        "stale": bool(prev.get("stale") or stale),
-    })
+def note_status(park: str, at: float | None, stale: bool, open_now: bool = True) -> None:
+    """Remember one park's data age for this request."""
+    status = _status.get()
+    if status is None:
+        status = {}
+        _status.set(status)
+    status[park] = {"at": at, "stale": bool(stale), "open_now": bool(open_now)}
+
+
+def _state_active(state: dict | None) -> bool:
+    """False when posted hours say a park is closed or not open yet."""
+    return ((state or {}).get("state") or "open") not in ("closed", "before")
 
 
 def age_words(age: int) -> str:
@@ -222,7 +225,12 @@ def status_payload(at: float | None, stale: bool, now: float | None = None) -> d
 
 
 def world_status(world: dict[str, dict]) -> dict:
-    """The age of the oldest park in a world snapshot."""
+    """The age of the oldest open park in a world snapshot.
+
+    Closed and not-yet-open parks do not count, so a closed park with old
+    waits cannot make fresh data look cached. When every park is closed, all
+    of them count again.
+    """
     parks = list((world or {}).values())
     if not parks:
         return {
@@ -232,9 +240,10 @@ def world_status(world: dict[str, dict]) -> dict:
             "stale": True,
             "label": "No live data",
         }
-    ats = [p.get("wait_at") or p.get("fetched_at") for p in parks]
+    active = [p for p in parks if _state_active(p.get("state"))] or parks
+    ats = [p.get("wait_at") or p.get("fetched_at") for p in active]
     ats = [a for a in ats if a]
-    stale = any(p.get("stale") for p in parks)
+    stale = any(p.get("stale") for p in active)
     return status_payload(min(ats) if ats else None, stale)
 
 
@@ -268,7 +277,11 @@ def request_status() -> dict | None:
     status = _status.get()
     if not status:
         return None
-    return status_payload(status.get("at"), bool(status.get("stale")))
+    entries = list(status.values())
+    active = [e for e in entries if e.get("open_now")] or entries
+    ats = [e.get("at") for e in active if e.get("at")]
+    stale = any(e.get("stale") for e in active)
+    return status_payload(min(ats) if ats else None, stale)
 
 
 # ---------------------------------------------------------------- names
@@ -418,7 +431,6 @@ async def park_live(park_key: str, refresh: bool = False) -> dict:
     )
     rides = _rides_from_live(park_key, entry["data"])
     wait_at = wait_time(rides, entry["at"])
-    note_status(wait_at, entry["stale"])
     return {
         "key": park_key,
         **park,
@@ -434,11 +446,12 @@ async def park_live(park_key: str, refresh: bool = False) -> dict:
 async def world_live(
     keys: list[str] | None = None, refresh: bool = False
 ) -> dict[str, dict]:
+    """Full park views (rides, hours, state and wait age) for a few parks."""
     import asyncio
 
     keys = keys or MAIN_PARKS
     results = await asyncio.gather(
-        *(park_live(k, refresh=refresh) for k in keys), return_exceptions=True
+        *(park_view(k, refresh=refresh) for k in keys), return_exceptions=True
     )
     out: dict[str, dict] = {}
     for key, result in zip(keys, results):
@@ -447,8 +460,6 @@ async def world_live(
     if not out:
         first = next((r for r in results if isinstance(r, Exception)), None)
         raise DataError(str(first) if first else "No park data")
-    for park in out.values():
-        note_status(park["wait_at"], park["stale"])
     return out
 
 
@@ -559,7 +570,7 @@ def park_state(
     now: datetime | None = None,
     live: dict | None = None,
 ) -> dict:
-    """One state for a park: rides first, then the posted hours."""
+    """One state for a park: posted hours first, live rides when hours are missing."""
     now = now or datetime.now(ET)
     live = live or {}
     rides = live.get("rides") or []
@@ -574,32 +585,26 @@ def park_state(
         and wait_at
         and now.timestamp() - wait_at <= LIVE_OPEN_WINDOW
     )
-    if running:
-        closes = (info or {}).get("closes")
-        if closes and not (info or {}).get("closed") and now < closes:
-            return {"state": "open", "label": "Open now", "detail": f"until {clock(closes)}"}
-        return {"state": "open", "label": "Open now", "detail": "past posted hours"}
-    if not info:
-        return {"state": "unknown", "label": "Hours not posted", "detail": ""}
-    if info.get("closed"):
+    if info and not info.get("closed"):
+        opens, closes = info.get("opens"), info.get("closes")
+        # Posted closing time wins, so a closed park never says "Open now".
+        if closes and now >= closes:
+            return {"state": "closed", "label": "Closed for today", "detail": f"Closed at {clock(closes)}"}
+        if opens and (running or now >= opens):
+            detail = f"until {clock(closes)}" if closes else ""
+            return {"state": "open", "label": "Open now", "detail": detail}
+        if opens and closes:
+            minutes = int((opens - now).total_seconds() // 60)
+            if minutes <= 90:
+                label = f"Opens in {minutes} min"
+            else:
+                label = "Opens " + opens.strftime("%-I:%M %p")
+            return {"state": "before", "label": label, "detail": f"{clock(opens)}–{clock(closes)}"}
+    if info and info.get("closed"):
         return {"state": "closed", "label": "Closed today", "detail": ""}
-    opens, closes = info.get("opens"), info.get("closes")
-    if not opens or not closes:
-        return {"state": "unknown", "label": "Hours not posted", "detail": ""}
-    if now < opens:
-        minutes = int((opens - now).total_seconds() // 60)
-        if minutes <= 90:
-            label = f"Opens in {minutes} min"
-        else:
-            label = "Opens " + opens.strftime("%-I:%M %p")
-        return {"state": "before", "label": label, "detail": f"{clock(opens)}–{clock(closes)}"}
-    if now >= closes:
-        return {"state": "closed", "label": "Closed for today", "detail": f"Closed at {clock(closes)}"}
-    return {
-        "state": "open",
-        "label": "Open now",
-        "detail": f"until {clock(closes)}",
-    }
+    if running:
+        return {"state": "open", "label": "Open now", "detail": "hours not posted"}
+    return {"state": "unknown", "label": "Hours not posted", "detail": ""}
 
 
 async def park_view(key: str, refresh: bool = False) -> dict:
@@ -614,7 +619,9 @@ async def park_view(key: str, refresh: bool = False) -> dict:
         pass
     live["info"] = info
     live["tomorrow"] = tomorrow
-    live["state"] = park_state(info, live=live)
+    state = park_state(info, live=live)
+    live["state"] = state
+    note_status(key, live["wait_at"], live["stale"], open_now=_state_active(state))
     return live
 
 
