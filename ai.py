@@ -16,7 +16,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
+from collections import OrderedDict
 from datetime import date, datetime, timedelta
+from threading import Lock
 
 import httpx
 
@@ -38,6 +41,87 @@ def _clip(text: str, limit: int = 300) -> str:
     """One short line for a log message."""
     return " ".join(str(text or "").split())[:limit]
 
+
+# ---------------------------------------------------------------- cache
+
+# Every good AI phrase is kept for a while, so the same question does not use
+# the free quota twice. Keys include the service, the model and the facts.
+CACHE_TTL = 6 * 3600
+CACHE_MAX = 256
+_CACHE: "OrderedDict[tuple, tuple[float, object]]" = OrderedDict()
+_CACHE_LOCK = Lock()
+_MISS = object()
+
+
+def clear_cache() -> None:
+    """Drop every cached AI phrase."""
+    with _CACHE_LOCK:
+        _CACHE.clear()
+
+
+def _cache_get(key: tuple):
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        hit = _CACHE.get(key)
+        if not hit:
+            return _MISS
+        expires, value = hit
+        if expires <= now:
+            _CACHE.pop(key, None)
+            return _MISS
+        _CACHE.move_to_end(key)
+        return value
+
+
+def _cache_set(key: tuple, value) -> None:
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        _CACHE[key] = (now + CACHE_TTL, value)
+        _CACHE.move_to_end(key)
+        while len(_CACHE) > CACHE_MAX:
+            _CACHE.popitem(last=False)
+
+
+def _text_key(text: str) -> str:
+    return " ".join(str(text or "").lower().split())
+
+
+def _lines_key(lines: list[str]) -> str:
+    return "\n".join(lines)
+
+
+def _key(kind: str, *parts) -> tuple:
+    used = model_used()
+    return (kind, used.get("provider", ""), used.get("model", ""), *parts)
+
+
+def _pick_names(raw, allowed: list[str], limit: int) -> list[str]:
+    """Real names from the allowed list, in the AI's order, without duplicates."""
+    by_key = {name_key(name): name for name in allowed}
+    picked: list[str] = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, str):
+            continue
+        found = by_key.get(name_key(item))
+        if found and found not in picked:
+            picked.append(found)
+    return picked[:limit]
+
+
+def _catalog_sig(catalog: dict) -> tuple:
+    names = sorted(
+        name_key(item.get("name") or "")
+        for item in catalog.get("rides") or []
+        if isinstance(item, dict) and item.get("name")
+    )
+    parks = sorted(
+        str(item.get("key") or "")
+        for item in catalog.get("parks") or []
+        if isinstance(item, dict) and item.get("key")
+    )
+    return (tuple(names), tuple(parks))
+
+
 INTENTS = (
     "ride_wait",
     "ride_best",
@@ -53,6 +137,8 @@ INTENTS = (
     "lightning",
     "hours",
     "compare_parks",
+    "plan",
+    "recap",
     "none",
 )
 PARK_KEYS = ("mk", "epcot", "hs", "ak", "tl", "bb")
@@ -108,18 +194,75 @@ Intents:
 - lightning: Lightning Lane or skip-the-line options, optionally for one ride or park
 - hours: park opening or closing hours, optionally for one park and one day
 - compare_parks: compare two or more parks
+- plan: a plan or order of rides for a park day, often with kids, a time limit or "what should we do first"
+- recap: a recap or summary of today, or how the parks look overall right now
 - none: none of the above, or the question is unclear
 
 Rules:
 - Use exact attraction or show names from the list. Never invent names.
 - Put one focus attraction or show in "rides". For compare_rides put 2 or 3 attractions in the order asked.
-- Put park keys in "parks" for shows, closed, restaurants, longest, next, hours, lightning and park_busy. Use [] when no park is named.
+- Put park keys in "parks" for shows, closed, restaurants, longest, next, hours, lightning, park_busy, plan and recap. Use [] when no park is named.
 - Use "ride_wait" when the guest asks about one ride's status, even if they say closed or down.
 - For "day", use "today", "tomorrow", an ISO date YYYY-MM-DD when the guest names a date, or "none".
 - For "show_kind", use "parade", "fireworks", or "none".
 - A loose description can still point to one ride: "space coaster" means Space Mountain. Pick the best fit from the list instead of none.
+- Use "plan" when the guest asks what to do with their day, even without the word plan.
+- Use "recap" for a summary of the day, not for one ride or one park's waits.
 - Use "none", or leave "rides" empty, only when nothing in the list fits the ride or show.
 """
+
+RANK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "ranked": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "The same ride names, most likely first. Use exact names from the list.",
+        },
+    },
+    "required": ["ranked"],
+    "additionalProperties": False,
+}
+
+RANK_PROMPT = """You help a Walt Disney World app pick buttons for an unclear ride question. You get one guest question and a short list of possible rides. Order the rides from most likely to least likely to be what the guest means. Use only the exact ride names in the list. Do not add names. Do not answer the question. Return JSON only."""
+
+PLAN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "stops": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Up to 6 exact stop names from the available list, in visit order.",
+        },
+    },
+    "required": ["stops"],
+    "additionalProperties": False,
+}
+
+PLAN_PROMPT = """You make a short visit plan for one day at a Walt Disney World park for a rule-based assistant. Use only the stops and facts in the list. Do not add stops, numbers, times or facts that are not in the list.
+
+Rules:
+- Pick up to 6 stops and put them in the best order for the guest's request.
+- Start with a good first stop for the time of day and the waits shown.
+- Use exact stop names from the available list. Never invent names.
+- Skip stops marked down. Pick fewer stops when the guest has little time.
+- If the guest gives an end time, pick stops that fit before it.
+- Return JSON only."""
+
+RECAP_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "lines": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "3 to 5 short sentences for the recap, one sentence per item.",
+        },
+    },
+    "required": ["lines"],
+    "additionalProperties": False,
+}
+
+RECAP_PROMPT = """You write a short recap of the day for a Walt Disney World park app. Use only the facts in the list. Do not add rides, numbers, times or facts that are not in the list. Write 3 to 5 short sentences in simple English, one sentence per item. No bullet points, no markdown, no emoji. Start with the busiest park and its waits. Then mention the longest lines, rides that are down, and any fireworks or hours in the facts. If a fact is missing, leave it out. Return JSON only."""
 
 
 def groq_key() -> str:
@@ -199,9 +342,8 @@ def _prompt(message: str, context: dict, catalog: dict) -> tuple[str, str]:
     return SYSTEM_PROMPT, user
 
 
-def _build_payload(message: str, context: dict, catalog: dict) -> dict:
-    """The request body for Groq's chat completions endpoint."""
-    system, user = _prompt(message, context, catalog)
+def _chat_payload(system: str, user: str, schema: dict) -> dict:
+    """A Groq chat completion request with one strict JSON schema."""
     return {
         "model": groq_model(),
         "messages": [
@@ -213,7 +355,7 @@ def _build_payload(message: str, context: dict, catalog: dict) -> dict:
             "json_schema": {
                 "name": "mickey_parse",
                 "strict": True,
-                "schema": SCHEMA,
+                "schema": schema,
             },
         },
         "temperature": 0,
@@ -221,19 +363,30 @@ def _build_payload(message: str, context: dict, catalog: dict) -> dict:
     }
 
 
-def _build_gemini_payload(message: str, context: dict, catalog: dict) -> dict:
-    """The request body for Gemini's generateContent endpoint."""
-    system, user = _prompt(message, context, catalog)
+def _gemini_payload(system: str, user: str, schema: dict) -> dict:
+    """A Gemini generateContent request with one JSON schema."""
     return {
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "user", "parts": [{"text": user}]}],
         # No temperature: 3.5 Flash-Lite and later models ignore it.
         "generationConfig": {
             "responseMimeType": "application/json",
-            "responseJsonSchema": SCHEMA,
+            "responseJsonSchema": schema,
             "maxOutputTokens": 1024,
         },
     }
+
+
+def _build_payload(message: str, context: dict, catalog: dict) -> dict:
+    """The request body for Groq's chat completions endpoint."""
+    system, user = _prompt(message, context, catalog)
+    return _chat_payload(system, user, SCHEMA)
+
+
+def _build_gemini_payload(message: str, context: dict, catalog: dict) -> dict:
+    """The request body for Gemini's generateContent endpoint."""
+    system, user = _prompt(message, context, catalog)
+    return _gemini_payload(system, user, SCHEMA)
 
 
 def _day_phrase(value, today: date) -> str:
@@ -385,6 +538,16 @@ def question_from_parse(parsed: dict, catalog: dict, today: date | None = None) 
             return f"What are the hours for {parks[keys[0]]}{day}?"
         return f"What are the park hours{day}?"
 
+    if intent == "plan":
+        if keys:
+            return f"Make a day plan for {parks[keys[0]]}?"
+        return "Make a day plan"
+
+    if intent == "recap":
+        if keys:
+            return f"How does today look at {parks[keys[0]]}?"
+        return "How does today look?"
+
     return None
 
 
@@ -461,18 +624,13 @@ async def _ask_gemini(payload: dict) -> str | None:
         return None
 
 
-async def parse_question(
-    message: str,
-    context: dict,
-    catalog: dict,
-    today: date | None = None,
-) -> str | None:
-    """Ask the AI service to sort an unmatched question into a rule-shaped question."""
+async def _ask_json(system: str, user: str, schema: dict) -> tuple[str, dict] | None:
+    """Call the active service, parse one JSON object, and return (raw, data)."""
     which = provider()
     if which == "groq":
-        content = await _ask_groq(_build_payload(message, context, catalog))
+        content = await _ask_groq(_chat_payload(system, user, schema))
     elif which == "gemini":
-        content = await _ask_gemini(_build_gemini_payload(message, context, catalog))
+        content = await _ask_gemini(_gemini_payload(system, user, schema))
     else:
         return None
     if not content:
@@ -482,8 +640,163 @@ async def parse_question(
     except Exception:
         logger.warning("%s reply was not JSON: %s", which, _clip(content))
         return None
+    if not isinstance(parsed, dict):
+        logger.warning("%s reply was not a JSON object: %s", which, _clip(content))
+        return None
+    return content, parsed
+
+
+async def parse_question(
+    message: str,
+    context: dict,
+    catalog: dict,
+    today: date | None = None,
+) -> str | None:
+    """Ask the AI service to sort an unmatched question into a rule-shaped question."""
+    which = provider()
+    if not which:
+        return None
+    today = today or datetime.now(ET).date()
+    context = context or {}
+    key = _key(
+        "parse",
+        today.isoformat(),
+        _text_key(message),
+        context.get("park") or "",
+        context.get("ride_name") or "",
+        _catalog_sig(catalog),
+    )
+    cached = _cache_get(key)
+    if cached is not _MISS:
+        return cached
+    system, user = _prompt(message, context, catalog)
+    reply = await _ask_json(system, user, SCHEMA)
+    if not reply:
+        return None
+    content, parsed = reply
     question = question_from_parse(parsed, catalog, today=today)
     if not question:
         logger.warning("%s parse gave no usable question: %s", which, _clip(content))
         return None
+    _cache_set(key, question)
     return question
+
+
+async def rank_candidates(message: str, context: dict, names: list[str]) -> list[str] | None:
+    """Order unsure ride buttons from most likely to least likely.
+
+    Only exact names from the given list are kept, in the list's own spelling.
+    """
+    which = provider()
+    cleaned: list[str] = []
+    for name in names or []:
+        if isinstance(name, str) and name.strip() and name.strip() not in cleaned:
+            cleaned.append(name.strip())
+    if not which or len(cleaned) < 2:
+        return None
+    context = context or {}
+    key = _key(
+        "rank",
+        _text_key(message),
+        context.get("park") or "",
+        context.get("ride_name") or "",
+        tuple(cleaned),
+    )
+    cached = _cache_get(key)
+    if cached is not _MISS:
+        return cached
+    user = (
+        "Guest question: " + str(message or "").strip()
+        + "\nPossible rides:\n" + "\n".join(f"- {name}" for name in cleaned)
+        + "\nReturn JSON only."
+    )
+    reply = await _ask_json(RANK_PROMPT, user, RANK_SCHEMA)
+    if not reply:
+        return None
+    content, parsed = reply
+    ranked = _pick_names(parsed.get("ranked"), cleaned, len(cleaned))
+    if not ranked:
+        logger.warning("%s rank gave no usable ride: %s", which, _clip(content))
+        return None
+    # Keep every button, with the AI order first.
+    for name in cleaned:
+        if name not in ranked:
+            ranked.append(name)
+    ranked = ranked[:3]
+    _cache_set(key, ranked)
+    return ranked
+
+
+MAX_PLAN_STOPS = 6
+
+
+async def plan_day(message: str, facts: list[str], names: list[str]) -> list[str] | None:
+    """Order up to 6 real stops for the day from the rule-built facts."""
+    which = provider()
+    if not which:
+        return None
+    allowed = [name for name in (names or []) if isinstance(name, str) and name.strip()]
+    clean_facts = [str(line) for line in (facts or []) if str(line).strip()]
+    if not allowed or not clean_facts:
+        return None
+    key = _key("plan", _text_key(message), _lines_key(clean_facts), tuple(allowed))
+    cached = _cache_get(key)
+    if cached is not _MISS:
+        return cached
+    user = (
+        "Guest request: " + str(message or "").strip()
+        + "\nFacts:\n" + "\n".join(f"- {line}" for line in clean_facts)
+        + "\n\nAllowed stop names (exact spelling):\n"
+        + "\n".join(f"- {name}" for name in allowed)
+        + "\nReturn JSON only."
+    )
+    reply = await _ask_json(PLAN_PROMPT, user, PLAN_SCHEMA)
+    if not reply:
+        return None
+    content, parsed = reply
+    stops = _pick_names(parsed.get("stops"), allowed, MAX_PLAN_STOPS)
+    if not stops:
+        logger.warning("%s plan gave no usable stops: %s", which, _clip(content))
+        return None
+    _cache_set(key, stops)
+    return stops
+
+
+MAX_RECAP_LINES = 5
+
+
+async def write_recap(message: str, facts: list[str]) -> list[str] | None:
+    """Write 3 to 5 short recap sentences from the rule-built facts."""
+    which = provider()
+    if not which:
+        return None
+    clean_facts = [str(line) for line in (facts or []) if str(line).strip()]
+    if not clean_facts:
+        return None
+    key = _key("recap", _lines_key(clean_facts))
+    cached = _cache_get(key)
+    if cached is not _MISS:
+        return cached
+    user = (
+        "Guest question: " + str(message or "").strip()
+        + "\nFacts:\n" + "\n".join(f"- {line}" for line in clean_facts)
+        + "\nReturn JSON only."
+    )
+    reply = await _ask_json(RECAP_PROMPT, user, RECAP_SCHEMA)
+    if not reply:
+        return None
+    content, parsed = reply
+    lines: list[str] = []
+    raw = parsed.get("lines")
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, str):
+            continue
+        line = " ".join(item.split())
+        if line:
+            lines.append(line[:240])
+    if not lines:
+        logger.warning("%s recap gave no usable lines: %s", which, _clip(content))
+        return None
+    lines = lines[:MAX_RECAP_LINES]
+    _cache_set(key, lines)
+    return lines

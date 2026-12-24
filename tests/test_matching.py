@@ -83,6 +83,8 @@ def schedule_today() -> list[dict]:
 
 class MatchingTests(unittest.TestCase):
     def setUp(self):
+        ai.clear_cache()
+
         async def pool():
             return POOL
 

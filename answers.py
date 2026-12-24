@@ -214,6 +214,22 @@ LIGHTNING_WORDS = (
 # "pass" is also a verb: "do I pass the castle on the way?" is not a pass question.
 LIGHTNING_VERB = r"\bpass(es|ed|ing)? (by|through|on|over|along|to|into|the|it|him|her|them)\b"
 
+# A day plan question: an explicit plan word, or a park-day clue like kids or an end time.
+PLAN_WORDS = re.compile(
+    r"\b(?:plan|plans|planning|itinerary|rope drop|day plan|game plan|"
+    r"what should (?:we|i) do|what to do|how should (?:we|i) (?:spend|start)|where should (?:we|i) (?:go|start)|how do (?:we|i) (?:spend|plan))\b"
+)
+PLAN_CUES = re.compile(
+    r"\b(?:kids?|children|child|toddler|family|years?[ -]?old|"
+    r"until \d|till \d|by \d{1,2}(?::\d{2})?\s*(?:am|pm))\b"
+)
+# A recap of the day as a whole, not a question about one ride or one park's waits.
+RECAP_WORDS = re.compile(
+    r"\b(?:recap|daily (?:recap|summary|brief|overview)|today'?s? (?:recap|summary|overview)|"
+    r"summar(?:y|ize|ise)|overview|how (?:does|is) (?:today|the day|it) look(?:ing)?|"
+    r"how'?s today|how are (?:the )?parks today|today at a glance)\b"
+)
+
 # Questions this app cannot answer. Each reply says what Mickey can do instead.
 OFFTOPIC = [
     (
@@ -2069,6 +2085,434 @@ async def answer_hours(keys: list[str], context: dict, day: date | None = None) 
     }
 
 
+def _plan_end_label(message: str) -> str:
+    """A time limit like "until 2 PM" from the guest's words, or ''."""
+    match = re.search(
+        r"\b(?:until|till|by|before)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b",
+        message or "",
+        re.IGNORECASE,
+    )
+    if not match:
+        return ""
+    hour = int(match.group(1))
+    if hour < 1 or hour > 12:
+        return ""
+    minute = match.group(2)
+    suffix = match.group(3).upper()
+    return f"{hour}:{minute} {suffix}" if minute else f"{hour} {suffix}"
+
+
+def _show_next(ride: dict, now: datetime) -> datetime | None:
+    """The next posted show time today at or after now, or None."""
+    schedule = parkdata.show_schedule(ride)
+    if not schedule or not schedule.get("is_today"):
+        return None
+    for slot in schedule["times"]:
+        if slot.get("window"):
+            continue
+        if slot["start"] >= now - timedelta(minutes=10):
+            return slot["start"]
+    return None
+
+
+def _upcoming_shows(park: dict, now: datetime, limit: int = 12) -> list[dict]:
+    """Today's shows with a posted time still to come, soonest first."""
+    shows: list[dict] = []
+    for ride in park["rides"]:
+        if (ride.get("type") or "").upper() != "SHOW":
+            continue
+        next_at = _show_next(ride, now)
+        if next_at is None:
+            continue
+        shows.append({
+            "name": ride["name"],
+            "next": next_at,
+            "fireworks": is_fireworks_show(ride["name"]),
+        })
+    shows.sort(key=lambda s: (s["next"], s["name"].lower()))
+    return shows[:limit]
+
+
+def _ride_usual(ride: dict, now: datetime) -> int | None:
+    """The park's usual wait for this ride at this hour, when a forecast exists."""
+    usual = typical_wait(forecast_profile(ride), now)
+    return usual if usual and usual > 0 else None
+
+
+def _deal_saving(wait: int, usual: int | None) -> int:
+    """Minutes below the usual wait when a ride is a good deal right now, else 0."""
+    if not usual:
+        return 0
+    saving = usual - wait
+    return saving if saving >= 8 and wait <= usual * 0.8 else 0
+
+
+def _rule_plan(open_rides: list[dict], shows: list[dict], now: datetime, limit: int = 4) -> list[str]:
+    """A simple rule order for when AI is off: good-value rides, short waits, then a show."""
+    deals = []
+    for ride in open_rides:
+        saving = _deal_saving(ride["wait"], _ride_usual(ride, now))
+        if saving:
+            deals.append((-saving, ride["wait"], ride["name"].lower(), ride))
+    deals.sort(key=lambda item: item[:3])
+    picks = [item[3]["name"] for item in deals[:limit]]
+    if len(picks) < limit:
+        for ride in sorted(open_rides, key=lambda r: (r["wait"], r["name"].lower())):
+            if len(picks) >= limit:
+                break
+            if ride["name"] not in picks:
+                picks.append(ride["name"])
+    if shows and shows[0]["name"] not in picks:
+        if len(picks) >= limit:
+            picks = picks[: limit - 1]
+        picks.append(shows[0]["name"])
+    return picks[:limit]
+
+
+async def answer_plan(keys: list[str], context: dict, message: str) -> dict:
+    """A short day plan for one park from live waits, closures and show times."""
+    key = next((k for k in keys if k in MAIN_PARKS), None)
+    if not key and not keys and context.get("park") in MAIN_PARKS:
+        key = context["park"]
+    if not key:
+        return {
+            "text": "Which park do you want a plan for?",
+            "blocks": [],
+            "suggestions": [f"Plan a day at {PARKS[k]['name']}" for k in MAIN_PARKS],
+            "context": {**context, "intent": "plan_needs_park"},
+        }
+    try:
+        world = await world_live()
+        park = await park_view(key, world)
+    except DataError:
+        return unknown("I could not reach the park data right now. Try again in a moment.", context)
+
+    now = datetime.now(ET)
+    info = park.get("info")
+    state = park.get("state") or {}
+    open_rides = [
+        r for r in park["rides"]
+        if (r.get("type") or "").upper() == "ATTRACTION"
+        and r.get("status") == "OPERATING"
+        and r.get("wait") is not None
+    ]
+    shows = [s for s in _upcoming_shows(park, now, limit=12) if not s["name"].lower().startswith("meet ")]
+
+    if not open_rides and not shows:
+        if state.get("state") == "closed":
+            text = f"{park['name']} is closed today, so I cannot build a plan from live waits."
+        elif state.get("state") == "before":
+            opens = clock(info["opens"]) if info and info.get("opens") else ""
+            text = f"{park['name']} has not opened yet" + (f". It opens at {opens}." if opens else ".")
+        else:
+            text = f"{park['name']} is not reporting waits right now, so I cannot build a plan yet."
+        return {
+            "text": text,
+            "blocks": [],
+            "suggestions": [
+                f"What time does {park['name']} open?",
+                f"How busy is {park['name']}?",
+                "What's closed right now?",
+            ],
+            "context": {"park": key, "intent": "plan"},
+        }
+
+    # The rules build the facts. AI only puts real stops in order; rules check them.
+    end_label = _plan_end_label(message)
+    facts: list[str] = [f"Park: {park['name']}"]
+    facts.append(f"Now: {show_clock(now)} on {now.strftime('%A, %b %-d')}")
+    if info and not info.get("closed"):
+        line = f"Park hours today: {clock(info['opens'])} to {clock(info['closes'])}"
+        if info.get("early") and info["early"] < info["opens"]:
+            line += f"; early entry from {clock(info['early'])}"
+        facts.append(line)
+    elif state.get("state") == "open":
+        facts.append("Park hours: open now, closing time not posted")
+    if end_label:
+        facts.append(f"Guest time limit: until {end_label}")
+
+    stops: dict[str, dict] = {}
+    for ride in sorted(open_rides, key=lambda r: (r["name"].lower(), r.get("id") or "")):
+        usual = _ride_usual(ride, now)
+        line = f"{ride['name']} (ride): standby {ride['wait']} min"
+        if usual:
+            line += f"; usual {usual} min for this hour"
+        facts.append(line)
+        stops[ride["name"]] = {"kind": "ride", "ride": ride, "usual": usual}
+    for show in shows:
+        facts.append(f"{show['name']} (show): next show at {show_clock(show['next'])}")
+        stops[show["name"]] = {"kind": "show", "next": show["next"]}
+    down = [r["name"] for r in park["rides"] if (r.get("status") or "").upper() == "DOWN"]
+    if down:
+        facts.append("Down right now (do not use): " + ", ".join(down))
+
+    ordered: list[str] | None = None
+    used_ai: dict | None = None
+    if ai.enabled():
+        try:
+            ordered = await ai.plan_day(message, facts, list(stops))
+        except Exception:
+            ordered = None
+        ordered = [name for name in (ordered or []) if name in stops] or None
+        if ordered:
+            used_ai = ai.model_used()
+    if not ordered:
+        ordered = _rule_plan(open_rides, shows, now)
+
+    rows: list[dict] = []
+    steps: list[str] = []
+    for name in ordered[:ai.MAX_PLAN_STOPS]:
+        stop = stops.get(name)
+        if not stop:
+            continue
+        if stop["kind"] == "show":
+            when = show_clock(stop["next"])
+            rows.append({"label": name, "value": when, "sub": "Show", "tone": "low"})
+            steps.append(f"{name} ({when})")
+        else:
+            ride = stop["ride"]
+            usual = stop.get("usual")
+            sub = "Ride"
+            savings = _deal_saving(ride["wait"], usual)
+            if savings:
+                sub = f"Good value · {savings} min below usual"
+            elif usual:
+                sub = f"Ride · usual {usual} min this hour"
+            wait = ride["wait"]
+            tone = "low" if wait < 30 else ("mid" if wait < 60 else "hot")
+            rows.append({"label": name, "value": f"{wait} min", "sub": sub, "tone": tone})
+            steps.append(f"{name} ({wait} min)")
+
+    if not rows:
+        return unknown("I could not build a plan right now. Try again in a moment.", context)
+
+    text = f"Here is a plan for {park['name']}" + (f" until {end_label}" if end_label else "") + "."
+    text += f" Start with {steps[0]}."
+    if len(steps) > 1:
+        text += " Then " + ", then ".join(steps[1:3]) + "."
+        if len(steps) > 3:
+            text += " The card shows the rest."
+
+    blocks: list[dict] = [{
+        "type": "ranks",
+        "title": f"Your plan — {park['name']}",
+        "rows": rows,
+    }]
+    notes: list[str] = []
+    if info and not info.get("closed") and state.get("state") == "open":
+        notes.append(f"{park['name']} is open until {clock(info['closes'])}.")
+    if used_ai:
+        notes.append("AI ordered these stops from live waits and posted show times. Times can change, so check again as you go.")
+    else:
+        notes.append("Built from live waits and posted show times. Times can change, so check again as you go.")
+    blocks.append({"type": "note", "text": " ".join(notes)})
+
+    first_ride = next((name for name in ordered if stops.get(name, {}).get("kind") == "ride"), None)
+    reply = {
+        "text": text,
+        "blocks": blocks,
+        "suggestions": [
+            f"Best time for {first_ride}" if first_ride else f"How busy is {park['name']}?",
+            f"What should I ride next at {park['name']}?",
+            "What's closed right now?",
+        ],
+        "context": {"park": key, "intent": "plan"},
+    }
+    if used_ai:
+        reply["ai"] = used_ai
+    return reply
+
+
+async def answer_recap(keys: list[str], context: dict, message: str) -> dict:
+    """A recap of today across the parks from waits, closures, hours and fireworks."""
+    try:
+        world = await world_live()
+    except DataError:
+        return unknown("I could not reach the park data right now. Try again in a moment.", context)
+    scope = [k for k in keys if k in world] or [k for k in MAIN_PARKS if k in world]
+    parks: list[dict] = []
+    for key in scope:
+        try:
+            parks.append(await park_view(key, world))
+        except DataError:
+            continue
+    if not parks:
+        return unknown("I could not load the parks right now. Try again in a moment.", context)
+
+    now = datetime.now(ET)
+    with_waits = [p for p in parks if p["stats"].get("median") is not None]
+    with_waits.sort(
+        key=lambda p: (
+            -(p["stats"].get("median") or 0),
+            -(p["stats"].get("top_average") or 0),
+            p["name"].lower(),
+        )
+    )
+    busiest = with_waits[0] if with_waits else None
+
+    longest: list[dict] = []
+    down: list[dict] = []
+    fires: list[dict] = []
+    for park in parks:
+        for ride in park["rides"]:
+            if (
+                (ride.get("type") or "").upper() == "ATTRACTION"
+                and ride.get("wait") is not None
+                and ride.get("status") == "OPERATING"
+            ):
+                longest.append({**ride, "park_name": park["name"]})
+            if (ride.get("status") or "").upper() == "DOWN":
+                down.append({**ride, "park_name": park["name"]})
+        for show in _upcoming_shows(park, now, limit=20):
+            if show.get("fireworks") and not any(f["park_name"] == park["name"] for f in fires):
+                fires.append({**show, "park_name": park["name"]})
+    longest.sort(key=lambda r: (-(r["wait"] or 0), r["name"].lower()))
+    fires.sort(key=lambda s: (s["next"], s["name"].lower()))
+
+    facts: list[str] = [f"Now: {show_clock(now)} on {now.strftime('%A, %b %-d')}"]
+    for park in sorted(parks, key=lambda p: p["name"].lower()):
+        state = park.get("state") or {}
+        info = park.get("info") or {}
+        line = f"{park['name']}: {state.get('label') or 'status unknown'}"
+        if info and not info.get("closed"):
+            line += f", hours {clock(info['opens'])} to {clock(info['closes'])}"
+        fire = next((f for f in fires if f["park_name"] == park["name"]), None)
+        if fire:
+            line += f", {fire['name']} at {show_clock(fire['next'])}"
+        stats = park["stats"]
+        if stats.get("median") is not None:
+            line += f", median wait {stats['median']} min, {plural(stats['open_count'], 'ride')} open"
+        facts.append(line)
+    if busiest:
+        facts.append(f"Busiest park: {busiest['name']} (median wait {busiest['stats']['median']} min)")
+    for ride in longest[:5]:
+        facts.append(f"Long line: {ride['name']} at {ride['park_name']}, {ride['wait']} min")
+    if down:
+        names = ", ".join(f"{r['name']} ({r['park_name']})" for r in down[:6])
+        extra = "" if len(down) <= 6 else f", and {len(down) - 6} more"
+        facts.append(f"Down right now: {names}{extra}")
+    elif with_waits:
+        facts.append("No ride is down right now.")
+
+    lines: list[str] | None = None
+    used_ai: dict | None = None
+    if ai.enabled():
+        try:
+            lines = await ai.write_recap(message, facts)
+        except Exception:
+            lines = None
+        if lines:
+            used_ai = ai.model_used()
+
+    parts: list[str] = []
+    if len(parks) == 1:
+        park = parks[0]
+        state = park.get("state") or {}
+        if park["stats"].get("median") is not None:
+            parts.append(f"{park['name']} is at a median wait of {park['stats']['median']} minutes right now.")
+        elif state.get("state") == "closed":
+            parts.append(f"{park['name']} is closed for today.")
+        else:
+            parts.append(f"{park['name']} is not reporting waits right now. {state.get('label', '')}".strip())
+    elif busiest:
+        parts.append(
+            f"{busiest['name']} is the busiest park right now, "
+            f"with a median wait of {busiest['stats']['median']} minutes."
+        )
+        others = with_waits[1:3]
+        if others:
+            parts.append("Next: " + ", ".join(f"{p['name']} ({p['stats']['median']} min)" for p in others) + ".")
+    else:
+        parts.append("No park is reporting waits right now.")
+    if longest:
+        top = longest[0]
+        parts.append(f"The longest line is {top['name']} at {top['park_name']}, {top['wait']} minutes.")
+    if down:
+        names = ", ".join(r["name"] for r in down[:3])
+        extra = "" if len(down) <= 3 else f" and {len(down) - 3} more"
+        parts.append(f"{plural(len(down), 'ride')} down right now: {names}{extra}.")
+    elif with_waits:
+        parts.append("No rides are down right now.")
+    for fire in fires:
+        parts.append(f"{fire['name']} is at {show_clock(fire['next'])} at {fire['park_name']}.")
+    closed = [p["name"] for p in parks if (p.get("state") or {}).get("state") == "closed"]
+    if closed and len(parks) > 1:
+        parts.append(f"{', '.join(closed)} closed for the day.")
+
+    text = " ".join(lines) if used_ai else " ".join(parts)
+
+    blocks: list[dict] = []
+    if longest:
+        blocks.append(bars_block(
+            "Longest lines right now",
+            [{
+                "label": r["name"],
+                "value": r["wait"],
+                "display": f"{r['wait']} min",
+                "sub": r["park_name"],
+                "tone": "hot" if r["wait"] >= 60 else ("mid" if r["wait"] >= 30 else "low"),
+            } for r in longest[:5]],
+        ))
+
+    park_rows: list[dict] = []
+    for park in sorted(
+        parks,
+        key=lambda p: (p["stats"].get("median") is None, -(p["stats"].get("median") or 0), p["name"].lower()),
+    ):
+        stats = park["stats"]
+        state = park.get("state") or {}
+        info = park.get("info") or {}
+        bits: list[str] = []
+        if info and not info.get("closed"):
+            bits.append(f"Open {clock(info['opens'])}–{clock(info['closes'])}")
+        if state.get("label") and state.get("state") != "open":
+            bits.append(state["label"])
+        fire = next((f for f in fires if f["park_name"] == park["name"]), None)
+        if fire:
+            bits.append(f"Fireworks {show_clock(fire['next'])}")
+        down_here = sum(1 for r in park["rides"] if (r.get("status") or "").upper() == "DOWN")
+        if down_here:
+            bits.append(f"{down_here} down")
+        value = (
+            f"{stats['median']} min median"
+            if stats.get("median") is not None
+            else (state.get("label") or "No waits")
+        )
+        park_rows.append({"label": park["name"], "value": value, "sub": " · ".join(bits)})
+    blocks.append({
+        "type": "list",
+        "title": f"{parks[0]['name']} right now" if len(parks) == 1 else "Parks right now",
+        "rows": park_rows,
+    })
+    if down:
+        blocks.append({
+            "type": "list",
+            "title": "Down right now",
+            "rows": [{"label": r["name"], "value": "Down", "sub": r["park_name"]} for r in down[:8]],
+        })
+    blocks.append({
+        "type": "note",
+        "text": f"Live waits as of {show_clock(now)}. Waits change fast, so ask again for a fresh look.",
+    })
+
+    focus_park = busiest if len(parks) > 1 and busiest else parks[0]
+    focus = focus_park.get("key") or scope[0]
+    focus_name = focus_park.get("name") or PARKS.get(scope[0], {}).get("name", "the parks")
+    reply = {
+        "text": text,
+        "blocks": blocks,
+        "suggestions": [
+            f"Plan a day at {focus_name}",
+            "What's closed right now?",
+            f"Best time for {longest[0]['name']}" if longest else "What should I ride next?",
+        ],
+        "context": {"park": focus, "intent": "recap"},
+    }
+    if used_ai:
+        reply["ai"] = used_ai
+    return reply
+
+
 def unknown(message: str, context: dict, suggestions: list[str] | None = None) -> dict:
     return {
         "text": message,
@@ -2083,6 +2527,14 @@ def _no_match(message: str, context: dict, suggestions: list[str] | None = None)
     reply = unknown(message, context, suggestions)
     reply["_unmatched"] = True
     return reply
+
+
+def _match_line(names: list[str]) -> str:
+    """The short question for a ride list, in the order of the buttons."""
+    if len(names) == 1:
+        return f"Did you mean {names[0]}?"
+    listed = ", ".join(names[:-1]) + f" or {names[-1]}"
+    return f"I found more than one match: {listed}. Which one do you mean?"
 
 
 def greeting() -> dict:
@@ -2179,12 +2631,13 @@ async def _answer(message: str, context: dict | None = None) -> dict:
         # Try AI first (respond calls it for _no_match). If AI is off or also
         # unsure, the guest gets this short list of rides to pick from.
         names = [r["name"] for r in rides[:3]]
-        listed = ", ".join(names[:-1]) + f" or {names[-1]}"
-        return _no_match(
-            f"I found more than one match: {listed}. Which one do you mean?",
+        reply = _no_match(
+            _match_line(names),
             {**context, "intent": "ambiguous"},
             names[:3],
         )
+        reply["_choices"] = names[:3]
+        return reply
 
     if len(rides) > 1 and rides[0].get("name") and rides[1].get("name"):
         top_score = rides[0]
@@ -2193,9 +2646,8 @@ async def _answer(message: str, context: dict | None = None) -> dict:
         second_tokens = set(tokens(rides[1]["name"], drop=PARK_STOPWORDS))
         if first_tokens and second_tokens and len(first_tokens ^ second_tokens) <= 2:
             names = [r["name"] for r in rides[:3]]
-            listed = ", ".join(names[:-1]) + f" or {names[-1]}" if len(names) > 1 else names[0]
             return {
-                "text": f"I found more than one match: {listed}. Which one do you mean?",
+                "text": _match_line(names),
                 "blocks": [],
                 "suggestions": names[:3],
                 "context": {**context, "intent": "ambiguous"},
@@ -2234,6 +2686,20 @@ async def _answer(message: str, context: dict | None = None) -> dict:
         else "fireworks" if "firework" in low or named_show
         else None
     )
+
+    wants_recap = (
+        bool(RECAP_WORDS.search(low))
+        and not ride
+        and not (wants_lightning or wants_closed or wants_food)
+    )
+    wants_plan = (
+        bool(PLAN_WORDS.search(low))
+        or (not ride and bool(parks or "day" in words) and bool(PLAN_CUES.search(low)))
+    ) and not (wants_lightning or wants_closed or wants_food)
+    if wants_recap:
+        return await answer_recap(parks, context, raw)
+    if wants_plan:
+        return await answer_plan(parks, context, raw)
 
     try:
         # A pass question comes first: "reservation" and "pass" also appear in ticket talk.
@@ -2394,29 +2860,50 @@ def ai_catalog(pool: list[dict]) -> dict:
 
 
 async def _ai_fallback(message: str, context: dict | None, original: dict) -> dict:
-    """Ask the AI service to sort an unmatched question, then run the rules again."""
+    """Ask the AI service to sort an unmatched question, then run the rules again.
+
+    When it cannot pick one ride, it can still rank the ride buttons we show.
+    """
+    context = context or {}
     try:
         pool = await ride_pool()
     except DataError:
         return original
     catalog = ai_catalog(pool)
+    question = None
     try:
-        question = await ai.parse_question(message, context or {}, catalog)
+        question = await ai.parse_question(message, context, catalog)
     except Exception:
-        return original
-    if not question:
-        return original
-    try:
-        retry = await _answer(question, context)
-    except Exception:
-        return original
-    if retry.pop("_unmatched", False):
-        return original
-    # Tell the app which model helped, so the reply can name it.
-    info = ai.model_used()
-    if info:
-        retry["ai"] = info
-    return retry
+        question = None
+    if question:
+        try:
+            retry = await _answer(question, context)
+        except Exception:
+            retry = None
+        if retry and not retry.pop("_unmatched", False):
+            info = ai.model_used()
+            if info:
+                retry["ai"] = info
+            return retry
+
+    choices = [name for name in (original.get("_choices") or []) if isinstance(name, str)]
+    if len(choices) >= 2:
+        try:
+            ranked = await ai.rank_candidates(message, context, choices)
+        except Exception:
+            ranked = None
+        if ranked:
+            order = [name for name in ranked if name in choices]
+            order += [name for name in choices if name not in order]
+            order = order[:3]
+            info = ai.model_used()
+            updated = dict(original)
+            updated["suggestions"] = order
+            updated["text"] = _match_line(order)
+            if info:
+                updated["ai"] = info
+            return updated
+    return original
 
 
 async def respond(message: str, context: dict | None = None) -> dict:
@@ -2425,6 +2912,7 @@ async def respond(message: str, context: dict | None = None) -> dict:
     reply = await _answer(message, context)
     if reply.pop("_unmatched", False) and ai.enabled():
         reply = await _ai_fallback(message, context, reply)
+    reply.pop("_choices", None)
     status = parkdata.request_status()
     if status:
         reply["data"] = status

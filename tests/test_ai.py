@@ -204,6 +204,7 @@ class FakeClient:
 
 class GroqRequestTests(unittest.TestCase):
     def setUp(self):
+        ai.clear_cache()
         FakeClient.response = None
         FakeClient.error = None
         FakeClient.calls = []
@@ -280,6 +281,7 @@ class GroqRequestTests(unittest.TestCase):
 
 class GeminiRequestTests(unittest.TestCase):
     def setUp(self):
+        ai.clear_cache()
         FakeClient.response = None
         FakeClient.error = None
         FakeClient.calls = []
@@ -461,6 +463,8 @@ WORLD = {
 
 class FallbackTests(unittest.TestCase):
     def setUp(self):
+        ai.clear_cache()
+
         async def pool():
             return POOL
 
