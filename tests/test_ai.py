@@ -1,4 +1,4 @@
-"""Checks for the optional AI fallback (Groq and Gemini)."""
+"""Checks for the optional AI fallback (OpenRouter, Gemini and Groq)."""
 
 import asyncio
 import json
@@ -183,6 +183,7 @@ class FakeResponse:
 
 class FakeClient:
     response: FakeResponse | None = None
+    responses: list[FakeResponse] = []
     error: Exception | None = None
     calls: list[dict] = []
 
@@ -199,6 +200,8 @@ class FakeClient:
         FakeClient.calls.append({"url": url, "headers": headers or {}, "json": json or {}})
         if FakeClient.error:
             raise FakeClient.error
+        if FakeClient.responses:
+            return FakeClient.responses.pop(0)
         return FakeClient.response
 
 
@@ -206,6 +209,7 @@ class GroqRequestTests(unittest.TestCase):
     def setUp(self):
         ai.clear_cache()
         FakeClient.response = None
+        FakeClient.responses = []
         FakeClient.error = None
         FakeClient.calls = []
         patcher = mock.patch.object(ai.httpx, "AsyncClient", FakeClient)
@@ -279,17 +283,216 @@ class GroqRequestTests(unittest.TestCase):
             self.assertEqual(ai._build_payload("hi", {}, CATALOG)["model"], "openai/gpt-oss-120b")
 
 
-class GeminiRequestTests(unittest.TestCase):
+class OpenRouterRequestTests(unittest.TestCase):
     def setUp(self):
         ai.clear_cache()
         FakeClient.response = None
+        FakeClient.responses = []
         FakeClient.error = None
         FakeClient.calls = []
         patcher = mock.patch.object(ai.httpx, "AsyncClient", FakeClient)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.env = mock.patch.dict(
-            os.environ, {"GROQ_API_KEY": "", "GEMINI_API_KEY": "gem-key", "GEMINI_MODEL": ""}
+            os.environ,
+            {
+                "OPENROUTER_API_KEY": "or-key",
+                "OPENROUTER_MODEL": "",
+                "GEMINI_API_KEY": "",
+                "GROQ_API_KEY": "",
+            },
+        )
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def test_openrouter_is_first_choice(self):
+        self.assertEqual(ai.provider(), "openrouter")
+        self.assertEqual(ai.provider_order(), ["openrouter"])
+        self.assertTrue(ai.enabled())
+        self.assertEqual(
+            ai.model_used(),
+            {"provider": "openrouter", "model": ai.OPENROUTER_DEFAULT_MODEL},
+        )
+
+    def test_full_order_is_openrouter_gemini_groq(self):
+        with mock.patch.dict(
+            os.environ, {"GEMINI_API_KEY": "gem-key", "GROQ_API_KEY": "groq-key"}
+        ):
+            self.assertEqual(ai.provider_order(), ["openrouter", "gemini", "groq"])
+            self.assertEqual(ai.provider(), "openrouter")
+
+    def test_request_sends_key_and_returns_content(self):
+        FakeClient.response = FakeResponse(
+            200, {"choices": [{"message": {"content": '{"intent":"none"}'}}]}
+        )
+        content = asyncio.run(ai._ask_openrouter({"model": ai.openrouter_model()}))
+        self.assertEqual(content, '{"intent":"none"}')
+        call = FakeClient.calls[0]
+        self.assertEqual(call["url"], ai.OPENROUTER_URL)
+        self.assertEqual(call["headers"]["Authorization"], "Bearer or-key")
+        self.assertNotIn("or-key", json.dumps(call["json"]))
+
+    def test_http_error_returns_none_and_logs_without_key(self):
+        FakeClient.response = FakeResponse(429, {"error": "rate limited"})
+        with self.assertLogs("mickey.ai", "WARNING") as logs:
+            self.assertIsNone(asyncio.run(ai._ask_openrouter({"model": "m"})))
+        line = "\n".join(logs.output)
+        self.assertIn("OpenRouter", line)
+        self.assertIn("429", line)
+        self.assertNotIn("or-key", line)
+
+    def test_network_error_returns_none(self):
+        FakeClient.error = RuntimeError("offline")
+        self.assertIsNone(asyncio.run(ai._ask_openrouter({"model": "m"})))
+
+    def test_empty_content_returns_none(self):
+        FakeClient.response = FakeResponse(200, {"choices": [{"message": {"content": ""}}]})
+        self.assertIsNone(asyncio.run(ai._ask_openrouter({"model": "m"})))
+
+    def test_payload_uses_strict_json_schema(self):
+        payload = ai._build_openrouter_payload(
+            "when is the rocket coaster shortest", {"park": "mk"}, CATALOG
+        )
+        self.assertEqual(payload["model"], ai.OPENROUTER_DEFAULT_MODEL)
+        self.assertEqual(payload["temperature"], 0)
+        self.assertEqual(payload["max_tokens"], ai.OPENROUTER_MAX_TOKENS)
+        fmt = payload["response_format"]
+        self.assertEqual(fmt["type"], "json_schema")
+        self.assertTrue(fmt["json_schema"]["strict"])
+        schema = fmt["json_schema"]["schema"]
+        self.assertFalse(schema["additionalProperties"])
+        self.assertEqual(
+            set(schema["required"]),
+            {"intent", "rides", "parks", "day", "show_kind"},
+        )
+        self.assertEqual(payload["messages"][0]["content"], ai.SYSTEM_PROMPT)
+        user = payload["messages"][1]["content"]
+        self.assertIn("when is the rocket coaster shortest", user)
+        self.assertIn("Magic Kingdom [mk]", user)
+        self.assertIn("Space Mountain (ride)", user)
+        self.assertIn("last park in focus: mk", user)
+
+    def test_model_can_be_overridden(self):
+        with mock.patch.dict(os.environ, {"OPENROUTER_MODEL": "z-ai/glm-5.3:free"}):
+            self.assertEqual(ai.openrouter_model(), "z-ai/glm-5.3:free")
+            self.assertEqual(
+                ai._build_openrouter_payload("hi", {}, CATALOG)["model"],
+                "z-ai/glm-5.3:free",
+            )
+            self.assertEqual(
+                ai.model_used(), {"provider": "openrouter", "model": "z-ai/glm-5.3:free"}
+            )
+        self.assertEqual(ai.openrouter_model(), ai.OPENROUTER_DEFAULT_MODEL)
+
+    def test_parse_question_routes_to_openrouter_and_records_model(self):
+        FakeClient.response = FakeResponse(
+            200,
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "intent": "ride_wait",
+                                    "rides": ["Space Mountain"],
+                                    "parks": [],
+                                    "day": "none",
+                                    "show_kind": "none",
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+        async def run():
+            question = await ai.parse_question("that rocket ride", {}, CATALOG, today=TODAY)
+            return question, ai.last_used()
+
+        with mock.patch.object(ai, "_ask_gemini", AsyncMock()) as gemini:
+            question, used = asyncio.run(run())
+        gemini.assert_not_awaited()
+        self.assertEqual(question, "How long is the wait for Space Mountain?")
+        self.assertEqual(
+            used,
+            {"provider": "openrouter", "model": ai.OPENROUTER_DEFAULT_MODEL},
+        )
+
+    def test_fenced_json_is_accepted(self):
+        body = json.dumps(
+            {
+                "intent": "ride_wait",
+                "rides": ["Space Mountain"],
+                "parks": [],
+                "day": "none",
+                "show_kind": "none",
+            }
+        )
+        with mock.patch.object(ai, "_ask_openrouter", AsyncMock(return_value="```json\n" + body + "\n```")):
+            question = asyncio.run(ai.parse_question("that rocket ride", {}, CATALOG, today=TODAY))
+        self.assertEqual(question, "How long is the wait for Space Mountain?")
+
+    def test_falls_back_to_gemini_when_openrouter_fails(self):
+        reply = {
+            "intent": "ride_wait",
+            "rides": ["Space Mountain"],
+            "parks": [],
+            "day": "none",
+            "show_kind": "none",
+        }
+        async def run():
+            question = await ai.parse_question("that rocket ride", {}, CATALOG, today=TODAY)
+            return question, ai.last_used()
+
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "gem-key"}):
+            with mock.patch.object(ai, "_ask_openrouter", AsyncMock(return_value=None)) as first:
+                with mock.patch.object(
+                    ai, "_ask_gemini", AsyncMock(return_value=json.dumps(reply))
+                ) as second:
+                    question, used = asyncio.run(run())
+        first.assert_awaited_once()
+        second.assert_awaited_once()
+        self.assertEqual(question, "How long is the wait for Space Mountain?")
+        self.assertEqual(used, {"provider": "gemini", "model": "gemini-3.5-flash-lite"})
+
+    def test_falls_back_to_gemini_when_openrouter_returns_non_json(self):
+        reply = {
+            "intent": "ride_wait",
+            "rides": ["Space Mountain"],
+            "parks": [],
+            "day": "none",
+            "show_kind": "none",
+        }
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "gem-key"}):
+            with mock.patch.object(ai, "_ask_openrouter", AsyncMock(return_value="sorry")):
+                with mock.patch.object(
+                    ai, "_ask_gemini", AsyncMock(return_value=json.dumps(reply))
+                ) as second:
+                    question = asyncio.run(
+                        ai.parse_question("that rocket ride", {}, CATALOG, today=TODAY)
+                    )
+        second.assert_awaited_once()
+        self.assertEqual(question, "How long is the wait for Space Mountain?")
+
+
+class GeminiRequestTests(unittest.TestCase):
+    def setUp(self):
+        ai.clear_cache()
+        FakeClient.response = None
+        FakeClient.responses = []
+        FakeClient.error = None
+        FakeClient.calls = []
+        patcher = mock.patch.object(ai.httpx, "AsyncClient", FakeClient)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.env = mock.patch.dict(
+            os.environ,
+            {
+                "OPENROUTER_API_KEY": "",
+                "GROQ_API_KEY": "",
+                "GEMINI_API_KEY": "gem-key",
+                "GEMINI_MODEL": "",
+            },
         )
         self.env.start()
         self.addCleanup(self.env.stop)
@@ -298,9 +501,10 @@ class GeminiRequestTests(unittest.TestCase):
         self.assertEqual(ai.provider(), "gemini")
         self.assertTrue(ai.enabled())
 
-    def test_groq_wins_when_both_keys_are_set(self):
+    def test_gemini_wins_over_groq_when_openrouter_is_not_set(self):
         with mock.patch.dict(os.environ, {"GROQ_API_KEY": "groq-key"}):
-            self.assertEqual(ai.provider(), "groq")
+            self.assertEqual(ai.provider_order(), ["gemini", "groq"])
+            self.assertEqual(ai.provider(), "gemini")
 
     def test_request_sends_key_header_and_returns_text(self):
         FakeClient.response = FakeResponse(
@@ -413,7 +617,9 @@ class GeminiRequestTests(unittest.TestCase):
 
 class NoKeyTests(unittest.TestCase):
     def test_no_key_means_no_call(self):
-        with mock.patch.dict(os.environ, {"GROQ_API_KEY": "", "GEMINI_API_KEY": ""}):
+        with mock.patch.dict(
+            os.environ, {"OPENROUTER_API_KEY": "", "GROQ_API_KEY": "", "GEMINI_API_KEY": ""}
+        ):
             self.assertFalse(ai.enabled())
             self.assertEqual(ai.provider(), "")
             self.assertEqual(ai.model_used(), {})
@@ -482,7 +688,10 @@ class FallbackTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_gemini_key_only_uses_gemini_end_to_end(self):
-        patcher = mock.patch.dict(os.environ, {"GROQ_API_KEY": "", "GEMINI_API_KEY": "gem-key"})
+        patcher = mock.patch.dict(
+            os.environ,
+            {"OPENROUTER_API_KEY": "", "GROQ_API_KEY": "", "GEMINI_API_KEY": "gem-key"},
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
         FakeClient.calls = []
@@ -579,8 +788,105 @@ class FallbackTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.assertEqual(ai.model_used(), {"provider": "gemini", "model": "gemini-3.8-flash"})
 
+    def test_openrouter_failure_falls_back_to_gemini_end_to_end(self):
+        patcher = mock.patch.dict(
+            os.environ,
+            {
+                "OPENROUTER_API_KEY": "or-key",
+                "GROQ_API_KEY": "",
+                "GEMINI_API_KEY": "gem-key",
+            },
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        FakeClient.calls = []
+        FakeClient.responses = [
+            FakeResponse(429, {"error": {"message": "rate limited"}}),
+            FakeResponse(
+                200,
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": json.dumps(
+                                            {
+                                                "intent": "ride_wait",
+                                                "rides": ["Space Mountain"],
+                                                "parks": [],
+                                                "day": "none",
+                                                "show_kind": "none",
+                                            }
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            ),
+        ]
+        patcher = mock.patch.object(ai.httpx, "AsyncClient", FakeClient)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        reply = asyncio.run(answers.respond("that rocket hill with the fast cars", {}))
+        self.assertEqual(len(FakeClient.calls), 2)
+        self.assertEqual(FakeClient.calls[0]["url"], ai.OPENROUTER_URL)
+        self.assertIn("generativelanguage.googleapis.com", FakeClient.calls[1]["url"])
+        self.assertIn("Space Mountain is at 55 minutes", reply["text"])
+        self.assertEqual(reply["ai"], {"provider": "gemini", "model": "gemini-3.5-flash-lite"})
+
+    def test_openrouter_success_labels_openrouter(self):
+        patcher = mock.patch.dict(
+            os.environ,
+            {
+                "OPENROUTER_API_KEY": "or-key",
+                "GROQ_API_KEY": "",
+                "GEMINI_API_KEY": "gem-key",
+            },
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        FakeClient.calls = []
+        FakeClient.responses = [
+            FakeResponse(
+                200,
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "intent": "ride_wait",
+                                        "rides": ["Space Mountain"],
+                                        "parks": [],
+                                        "day": "none",
+                                        "show_kind": "none",
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                },
+            )
+        ]
+        patcher = mock.patch.object(ai.httpx, "AsyncClient", FakeClient)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        reply = asyncio.run(answers.respond("that rocket hill with the fast cars", {}))
+        self.assertEqual(len(FakeClient.calls), 1)
+        self.assertEqual(FakeClient.calls[0]["url"], ai.OPENROUTER_URL)
+        self.assertIn("Space Mountain is at 55 minutes", reply["text"])
+        self.assertEqual(
+            reply["ai"],
+            {"provider": "openrouter", "model": ai.OPENROUTER_DEFAULT_MODEL},
+        )
+
     def test_no_key_keeps_the_normal_unmatched_reply(self):
-        patcher = mock.patch.dict(os.environ, {"GROQ_API_KEY": "", "GEMINI_API_KEY": ""})
+        patcher = mock.patch.dict(
+            os.environ, {"OPENROUTER_API_KEY": "", "GROQ_API_KEY": "", "GEMINI_API_KEY": ""}
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
         with mock.patch.object(ai, "parse_question", AsyncMock()) as parse:

@@ -6,9 +6,12 @@ becomes a plain question the rules already know how to answer, so every
 answer card, number and check still comes from answers.py. No API key means
 this module does nothing.
 
-Two services are supported:
-- Groq, when GROQ_API_KEY is set (first choice).
-- Google Gemini, when GEMINI_API_KEY is set and GROQ_API_KEY is not.
+AI services, in order:
+- OpenRouter, when OPENROUTER_API_KEY is set (first choice).
+- Google Gemini, when GEMINI_API_KEY is set (fallback).
+- Groq, when GROQ_API_KEY is set (last choice).
+
+If one service fails or gives no usable reply, the next one is tried.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import logging
 import os
 import time
 from collections import OrderedDict
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from threading import Lock
 
@@ -25,6 +29,10 @@ import httpx
 
 from data import ET, name_key
 
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+# Free model that lists structured outputs. Change it with OPENROUTER_MODEL.
+OPENROUTER_DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl:free"
+OPENROUTER_MAX_TOKENS = 2048
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_DEFAULT_MODEL = "openai/gpt-oss-20b"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -51,6 +59,8 @@ CACHE_MAX = 256
 _CACHE: "OrderedDict[tuple, tuple[float, object]]" = OrderedDict()
 _CACHE_LOCK = Lock()
 _MISS = object()
+# The service that answered the latest AI call in this task (one request).
+_LAST_USED: ContextVar[dict | None] = ContextVar("mickey_ai_used", default=None)
 
 
 def clear_cache() -> None:
@@ -73,13 +83,29 @@ def _cache_get(key: tuple):
         return value
 
 
-def _cache_set(key: tuple, value) -> None:
+def _cache_set(key: tuple, value, used: dict) -> None:
     now = time.monotonic()
     with _CACHE_LOCK:
-        _CACHE[key] = (now + CACHE_TTL, value)
+        _CACHE[key] = (now + CACHE_TTL, (value, used))
         _CACHE.move_to_end(key)
         while len(_CACHE) > CACHE_MAX:
             _CACHE.popitem(last=False)
+
+
+def _cache_lookup(key: tuple):
+    """Cached value for this key, or _MISS. Also records who answered."""
+    hit = _cache_get(key)
+    if hit is _MISS:
+        return _MISS
+    value, used = hit
+    _LAST_USED.set(used)
+    return value
+
+
+def _cache_store(key: tuple, value, used: dict) -> None:
+    """Cache a value with the service that answered and record it."""
+    _cache_set(key, value, used)
+    _LAST_USED.set(used)
 
 
 def _text_key(text: str) -> str:
@@ -265,6 +291,10 @@ RECAP_SCHEMA = {
 RECAP_PROMPT = """You write a short recap of the day for a Walt Disney World park app. Use only the facts in the list. Do not add rides, numbers, times or facts that are not in the list. Write 3 to 5 short sentences in simple English, one sentence per item. No bullet points, no markdown, no emoji. If the facts list one park, start with that park and its waits. If they list more than one park, start with the busiest park and its waits. Then mention the longest lines, rides that are down, and any fireworks or hours in the facts. If a fact is missing, leave it out. Return JSON only."""
 
 
+def openrouter_key() -> str:
+    return (os.environ.get("OPENROUTER_API_KEY") or "").strip()
+
+
 def groq_key() -> str:
     return (os.environ.get("GROQ_API_KEY") or "").strip()
 
@@ -273,18 +303,32 @@ def gemini_key() -> str:
     return (os.environ.get("GEMINI_API_KEY") or "").strip()
 
 
-def provider() -> str:
-    """Which AI service to call: "groq", "gemini", or "" when no key is set."""
-    if groq_key():
-        return "groq"
+def provider_order() -> list[str]:
+    """AI services with a key set, in the order they are tried."""
+    order: list[str] = []
+    if openrouter_key():
+        order.append("openrouter")
     if gemini_key():
-        return "gemini"
-    return ""
+        order.append("gemini")
+    if groq_key():
+        order.append("groq")
+    return order
+
+
+def provider() -> str:
+    """First AI service to call, or "" when no key is set."""
+    order = provider_order()
+    return order[0] if order else ""
 
 
 def enabled() -> bool:
-    """True when a Groq or Gemini API key is set. The rules work without one."""
+    """True when an OpenRouter, Gemini or Groq key is set. Rules work without one."""
     return bool(provider())
+
+
+def openrouter_model() -> str:
+    value = (os.environ.get("OPENROUTER_MODEL") or OPENROUTER_DEFAULT_MODEL).strip()
+    return value or OPENROUTER_DEFAULT_MODEL
 
 
 def groq_model() -> str:
@@ -296,14 +340,24 @@ def gemini_model() -> str:
     return value or GEMINI_DEFAULT_MODEL
 
 
-def model_used() -> dict:
-    """The AI service and model to name on a reply, or {} when no key is set."""
-    which = provider()
+def _model_for(which: str) -> dict:
+    if which == "openrouter":
+        return {"provider": "openrouter", "model": openrouter_model()}
     if which == "groq":
         return {"provider": "groq", "model": groq_model()}
     if which == "gemini":
         return {"provider": "gemini", "model": gemini_model()}
     return {}
+
+
+def model_used() -> dict:
+    """The first-choice AI service and model, or {} when no key is set."""
+    return _model_for(provider())
+
+
+def last_used() -> dict:
+    """The service and model that answered the latest call in this task."""
+    return _LAST_USED.get() or model_used()
 
 
 def _prompt(message: str, context: dict, catalog: dict) -> tuple[str, str]:
@@ -342,10 +396,18 @@ def _prompt(message: str, context: dict, catalog: dict) -> tuple[str, str]:
     return SYSTEM_PROMPT, user
 
 
-def _chat_payload(system: str, user: str, schema: dict) -> dict:
-    """A Groq chat completion request with one strict JSON schema."""
+def _chat_payload(
+    system: str,
+    user: str,
+    schema: dict,
+    model: str,
+    *,
+    token_field: str = "max_completion_tokens",
+    max_tokens: int = 1024,
+) -> dict:
+    """An OpenAI-style chat completion request with one strict JSON schema."""
     return {
-        "model": groq_model(),
+        "model": model,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
@@ -359,8 +421,20 @@ def _chat_payload(system: str, user: str, schema: dict) -> dict:
             },
         },
         "temperature": 0,
-        "max_completion_tokens": 1024,
+        token_field: max_tokens,
     }
+
+
+def _openrouter_chat(system: str, user: str, schema: dict) -> dict:
+    """An OpenRouter chat completion request with one strict JSON schema."""
+    return _chat_payload(
+        system,
+        user,
+        schema,
+        openrouter_model(),
+        token_field="max_tokens",
+        max_tokens=OPENROUTER_MAX_TOKENS,
+    )
 
 
 def _gemini_payload(system: str, user: str, schema: dict) -> dict:
@@ -380,7 +454,13 @@ def _gemini_payload(system: str, user: str, schema: dict) -> dict:
 def _build_payload(message: str, context: dict, catalog: dict) -> dict:
     """The request body for Groq's chat completions endpoint."""
     system, user = _prompt(message, context, catalog)
-    return _chat_payload(system, user, SCHEMA)
+    return _chat_payload(system, user, SCHEMA, groq_model())
+
+
+def _build_openrouter_payload(message: str, context: dict, catalog: dict) -> dict:
+    """The request body for OpenRouter's chat completions endpoint."""
+    system, user = _prompt(message, context, catalog)
+    return _openrouter_chat(system, user, SCHEMA)
 
 
 def _build_gemini_payload(message: str, context: dict, catalog: dict) -> dict:
@@ -551,22 +631,23 @@ def question_from_parse(parsed: dict, catalog: dict, today: date | None = None) 
     return None
 
 
-async def _ask_groq(payload: dict) -> str | None:
-    """Send one chat completion request and return the reply text."""
+async def _ask_chat(service: str, url: str, key: str, model: str, payload: dict) -> str | None:
+    """Send one OpenAI-style chat completion request and return the reply text."""
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             response = await client.post(
-                GROQ_URL,
+                url,
                 headers={
-                    "Authorization": "Bearer " + groq_key(),
+                    "Authorization": "Bearer " + key,
                     "Content-Type": "application/json",
                 },
                 json=payload,
             )
         if response.status_code != 200:
             logger.warning(
-                "Groq %s reply %s: %s",
-                groq_model(),
+                "%s %s reply %s: %s",
+                service,
+                model,
                 response.status_code,
                 _clip(getattr(response, "text", "")),
             )
@@ -574,12 +655,24 @@ async def _ask_groq(payload: dict) -> str | None:
         data = response.json()
         content = data["choices"][0]["message"]["content"]
         if not isinstance(content, str) or not content.strip():
-            logger.warning("Groq %s gave no text", groq_model())
+            logger.warning("%s %s gave no text", service, model)
             return None
         return content
     except Exception as exc:
-        logger.warning("Groq request failed: %s: %s", type(exc).__name__, _clip(str(exc)))
+        logger.warning("%s request failed: %s: %s", service, type(exc).__name__, _clip(str(exc)))
         return None
+
+
+async def _ask_openrouter(payload: dict) -> str | None:
+    """Send one OpenRouter chat completion request and return the reply text."""
+    return await _ask_chat(
+        "OpenRouter", OPENROUTER_URL, openrouter_key(), openrouter_model(), payload
+    )
+
+
+async def _ask_groq(payload: dict) -> str | None:
+    """Send one Groq chat completion request and return the reply text."""
+    return await _ask_chat("Groq", GROQ_URL, groq_key(), groq_model(), payload)
 
 
 async def _ask_gemini(payload: dict) -> str | None:
@@ -624,26 +717,38 @@ async def _ask_gemini(payload: dict) -> str | None:
         return None
 
 
-async def _ask_json(system: str, user: str, schema: dict) -> tuple[str, dict] | None:
-    """Call the active service, parse one JSON object, and return (raw, data)."""
-    which = provider()
-    if which == "groq":
-        content = await _ask_groq(_chat_payload(system, user, schema))
-    elif which == "gemini":
-        content = await _ask_gemini(_gemini_payload(system, user, schema))
-    else:
-        return None
-    if not content:
-        return None
-    try:
-        parsed = json.loads(content)
-    except Exception:
-        logger.warning("%s reply was not JSON: %s", which, _clip(content))
-        return None
-    if not isinstance(parsed, dict):
-        logger.warning("%s reply was not a JSON object: %s", which, _clip(content))
-        return None
-    return content, parsed
+def _parse_json(content: str):
+    """Read a JSON object, also when the model wrapped it in code fences."""
+    text = content.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    return json.loads(text)
+
+
+async def _ask_json(system: str, user: str, schema: dict) -> tuple[str, dict, dict] | None:
+    """Try each service in order and return (raw, data, used) for the first good reply."""
+    for which in provider_order():
+        if which == "openrouter":
+            content = await _ask_openrouter(_openrouter_chat(system, user, schema))
+        elif which == "gemini":
+            content = await _ask_gemini(_gemini_payload(system, user, schema))
+        else:
+            content = await _ask_groq(_chat_payload(system, user, schema, groq_model()))
+        if not content:
+            continue
+        try:
+            parsed = _parse_json(content)
+        except Exception:
+            logger.warning("%s reply was not JSON: %s", which, _clip(content))
+            continue
+        if not isinstance(parsed, dict):
+            logger.warning("%s reply was not a JSON object: %s", which, _clip(content))
+            continue
+        return content, parsed, _model_for(which)
+    return None
 
 
 async def parse_question(
@@ -666,19 +771,19 @@ async def parse_question(
         context.get("ride_name") or "",
         _catalog_sig(catalog),
     )
-    cached = _cache_get(key)
+    cached = _cache_lookup(key)
     if cached is not _MISS:
         return cached
     system, user = _prompt(message, context, catalog)
     reply = await _ask_json(system, user, SCHEMA)
     if not reply:
         return None
-    content, parsed = reply
+    content, parsed, used = reply
     question = question_from_parse(parsed, catalog, today=today)
     if not question:
         logger.warning("%s parse gave no usable question: %s", which, _clip(content))
         return None
-    _cache_set(key, question)
+    _cache_store(key, question, used)
     return question
 
 
@@ -702,7 +807,7 @@ async def rank_candidates(message: str, context: dict, names: list[str]) -> list
         context.get("ride_name") or "",
         tuple(cleaned),
     )
-    cached = _cache_get(key)
+    cached = _cache_lookup(key)
     if cached is not _MISS:
         return cached
     user = (
@@ -713,7 +818,7 @@ async def rank_candidates(message: str, context: dict, names: list[str]) -> list
     reply = await _ask_json(RANK_PROMPT, user, RANK_SCHEMA)
     if not reply:
         return None
-    content, parsed = reply
+    content, parsed, used = reply
     ranked = _pick_names(parsed.get("ranked"), cleaned, len(cleaned))
     if not ranked:
         logger.warning("%s rank gave no usable ride: %s", which, _clip(content))
@@ -723,7 +828,7 @@ async def rank_candidates(message: str, context: dict, names: list[str]) -> list
         if name not in ranked:
             ranked.append(name)
     ranked = ranked[:3]
-    _cache_set(key, ranked)
+    _cache_store(key, ranked, used)
     return ranked
 
 
@@ -740,7 +845,7 @@ async def plan_day(message: str, facts: list[str], names: list[str]) -> list[str
     if not allowed or not clean_facts:
         return None
     key = _key("plan", _text_key(message), _lines_key(clean_facts), tuple(allowed))
-    cached = _cache_get(key)
+    cached = _cache_lookup(key)
     if cached is not _MISS:
         return cached
     user = (
@@ -753,12 +858,12 @@ async def plan_day(message: str, facts: list[str], names: list[str]) -> list[str
     reply = await _ask_json(PLAN_PROMPT, user, PLAN_SCHEMA)
     if not reply:
         return None
-    content, parsed = reply
+    content, parsed, used = reply
     stops = _pick_names(parsed.get("stops"), allowed, MAX_PLAN_STOPS)
     if not stops:
         logger.warning("%s plan gave no usable stops: %s", which, _clip(content))
         return None
-    _cache_set(key, stops)
+    _cache_store(key, stops, used)
     return stops
 
 
@@ -774,7 +879,7 @@ async def write_recap(message: str, facts: list[str]) -> list[str] | None:
     if not clean_facts:
         return None
     key = _key("recap", _lines_key(clean_facts))
-    cached = _cache_get(key)
+    cached = _cache_lookup(key)
     if cached is not _MISS:
         return cached
     user = (
@@ -785,7 +890,7 @@ async def write_recap(message: str, facts: list[str]) -> list[str] | None:
     reply = await _ask_json(RECAP_PROMPT, user, RECAP_SCHEMA)
     if not reply:
         return None
-    content, parsed = reply
+    content, parsed, used = reply
     lines: list[str] = []
     raw = parsed.get("lines")
     for item in raw if isinstance(raw, list) else []:
@@ -798,5 +903,5 @@ async def write_recap(message: str, facts: list[str]) -> list[str] | None:
         logger.warning("%s recap gave no usable lines: %s", which, _clip(content))
         return None
     lines = lines[:MAX_RECAP_LINES]
-    _cache_set(key, lines)
+    _cache_store(key, lines, used)
     return lines

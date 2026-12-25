@@ -3,8 +3,8 @@
 The Python rules read live wait times and park hours, then answer with park
 logic: intent detection, ride matching and formatted answer cards. It asks a
 short follow-up when the question is unclear. When the rules cannot match a
-question and an AI key (GROQ_API_KEY or GEMINI_API_KEY) is set, ai.py asks
-that service to turn it into a question the rules can answer.
+question and an AI key (OPENROUTER_API_KEY, GEMINI_API_KEY or GROQ_API_KEY) is
+set, ai.py asks that service to turn it into a question the rules can answer.
 """
 
 from __future__ import annotations
@@ -2255,7 +2255,7 @@ async def answer_plan(keys: list[str], context: dict, message: str) -> dict:
             ordered = None
         ordered = [name for name in (ordered or []) if name in stops] or None
         if ordered:
-            used_ai = ai.model_used()
+            used_ai = ai.last_used()
     if not ordered:
         ordered = _rule_plan(open_rides, shows, now)
 
@@ -2402,7 +2402,7 @@ async def answer_recap(keys: list[str], context: dict, message: str) -> dict:
         except Exception:
             lines = None
         if lines:
-            used_ai = ai.model_used()
+            used_ai = ai.last_used()
 
     parts: list[str] = []
     if len(parks) == 1:
@@ -2881,7 +2881,7 @@ async def _ai_fallback(message: str, context: dict | None, original: dict) -> di
         except Exception:
             retry = None
         if retry and not retry.pop("_unmatched", False):
-            info = ai.model_used()
+            info = ai.last_used()
             if info:
                 retry["ai"] = info
             return retry
@@ -2896,7 +2896,7 @@ async def _ai_fallback(message: str, context: dict | None, original: dict) -> di
             order = [name for name in ranked if name in choices]
             order += [name for name in choices if name not in order]
             order = order[:3]
-            info = ai.model_used()
+            info = ai.last_used()
             updated = dict(original)
             updated["suggestions"] = order
             updated["text"] = _match_line(order)
